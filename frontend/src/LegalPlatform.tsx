@@ -1,6 +1,5 @@
 import {useProjectTransfer} from './useProjectTransfer';
 import {projectFileAccept,projectUploadLimit} from './projectProtection';
-import {AppUpdateDialog} from "./AppUpdateDialog";
 import {AnimatedNavigationIcon} from './AnimatedNavigationIcon';
 
 import { deferredComponent } from './DeferredComponent';
@@ -12,7 +11,6 @@ import NotificationToast from './NotificationToast';
 import ImportSourceGuide from './ImportSourceGuide';
 import LegalProjectTransfer from './LegalProjectTransfer';
 import ProcessingRecords from './ProcessingRecords';
-import {useAppUpdate} from "./useAppUpdate";
 
 import {
 AlertTriangle,
@@ -271,7 +269,6 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
     }
   },[importProgress,uploading,metadata?.loading]);
   const [sendIssuesStatus,setSendIssuesStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle');
-  const update = useAppUpdate();
   const folderInput = useRef<HTMLInputElement>(null);
   const projectInput = useRef<HTMLInputElement>(null);
   const filesInput = useRef<HTMLInputElement>(null);
@@ -637,7 +634,6 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
       {!processingDismissed&&(uploading||restoringData||cancelPending||processingResult)&&<ProcessingRecords key={importOperationId||"startup"} progress={processingResult||importProgress} uploadPercent={uploading&&uploadPhase==="uploading"?uploadProgress:undefined} restoring={!uploading} onCancel={cancelProcessing} onDismiss={()=>setProcessingDismissed(true)} cancelPending={cancelPending} cancelError={cancelError}/>}
       {reviewCaseId && metadata?.ready && coreAvailable && <CaseReviewModal key={metadata.revision} caseId={reviewCaseId} metadata={metadata} onClose={() => setReviewCaseId("")} />}
       {projectTransfer.view}<NotificationToast message={copiedValue} label="Copied"/>
-      <AppUpdateDialog {...update}/>
     </div>
   );
 }

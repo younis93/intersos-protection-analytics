@@ -1,11 +1,8 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE_PATH||'playwright');
-const root=path.resolve(__dirname,'..'),fixture=path.join(root,'frontend/src/updateNotesCheck.tsx'),html=path.join(root,'frontend/update-notes-check.html');
+const root=path.resolve(__dirname,'..');
 (async()=>{let browser;try{
-  fs.writeFileSync(fixture,`import React from 'react';import {createRoot} from 'react-dom/client';import Welcome from './Welcome';import LegalPlatform from './LegalPlatform';import './styles.css';
-    createRoot(document.getElementById('root')!).render(location.search.includes('workspace')?<LegalPlatform/>:<Welcome foxUnlocked={false} onFoxUnlock={()=>{}}/>);`);
-  fs.writeFileSync(html,'<meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/src/updateNotesCheck.tsx"></script>');
-  const notes=fs.readFileSync(path.join(root,'RELEASE_NOTES.md'),'utf8').split(/\r?\n/).filter(line=>line&&!line.startsWith('#')).join('\n');
+  const notes='- Improved app performance and speed: Faster navigation.\n- Email: Preview and edit messages.';
   browser=await chromium.launch({executablePath:process.env.EDGE_PATH||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});
   const results=[],errors=[],output=path.join(root,'output/update-release-notes');fs.mkdirSync(output,{recursive:true});
   for(const surface of ['home','workspace']){
@@ -19,7 +16,8 @@ const root=path.resolve(__dirname,'..'),fixture=path.join(root,'frontend/src/upd
       if(url.pathname==='/api/legal/import-progress')return route.fulfill({json:{active:false,phase:'idle'}});
       return route.fulfill({json:{}});
     });
-    await page.goto((process.env.APP_TEST_URL||'http://127.0.0.1:5188')+'/update-notes-check.html'+(surface==='workspace'?'?workspace':''));
+    const launch=surface==='workspace'?`?startupEpoch=${Date.now()}&startupPage=legal`:'';
+    await page.goto(`${process.env.APP_TEST_URL||'http://127.0.0.1:5188'}/${launch}`);
     await page.getByRole('dialog',{name:'Application update'}).waitFor();
     assert.equal(await page.locator('.update-release-notes li').count(),2);
     assert.equal(await page.locator('.update-release-notes h4').first().textContent(),'Improved app performance and speed');
@@ -44,4 +42,4 @@ const root=path.resolve(__dirname,'..'),fixture=path.join(root,'frontend/src/upd
     await page.close();
   }
   assert.deepEqual(errors,[]);console.log(JSON.stringify({surfaces:2,themeLayouts:results.length,downloadErrorAndInstalling:true,pageErrors:errors}));
-}finally{await browser?.close();for(const file of [fixture,html])fs.rmSync(file,{force:true});}})().catch(error=>{console.error(error);process.exit(1)});
+}finally{await browser?.close();}})().catch(error=>{console.error(error);process.exit(1)});

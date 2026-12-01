@@ -1,5 +1,7 @@
 import {allowKoboDraftNavigation} from './koboDraftNavigation';
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {AppUpdateDialog} from './AppUpdateDialog';
+import {useAppUpdate} from './useAppUpdate';
 import Welcome from './Welcome';
 import KoboExportTray from './KoboExportTray';
 import DownloadCloseDialog from './DownloadCloseDialog';
@@ -36,6 +38,10 @@ function WorkspaceApp(){
  const [startupReady,setStartupReady]=useState(false);
  const [startupPhase,setStartupPhase]=useState<StartupPhase>(()=>desktopStartup?'hidden':'visible');
  const [foxUnlocked,setFoxUnlocked]=useState(()=>{try{return localStorage.getItem(GUARDIAN_FOX_STORAGE_KEY)==='true'}catch{return false}});
+ const homeUpdateBlocked=useRef(false);
+ const setHomeUpdateBlocked=useCallback((blocked:boolean)=>{homeUpdateBlocked.current=blocked},[]);
+ const canAutoOpenUpdate=useCallback(()=>!homeUpdateBlocked.current,[]);
+ const update=useAppUpdate(canAutoOpenUpdate);
  useEffect(()=>{
   const sync=(event:HashChangeEvent)=>{
    if(!allowKoboDraftNavigation(event))return;
@@ -66,9 +72,15 @@ function WorkspaceApp(){
  },[desktopStartup,startupReady]);
  const markStartupReady=useCallback(()=>setStartupReady(true),[]);
  const unlockFox=()=>{setFoxUnlocked(true);try{localStorage.setItem(GUARDIAN_FOX_STORAGE_KEY,'true')}catch{/* The fox remains available for this session. */}};
- if(workspace==='welcome')return <Welcome foxUnlocked={foxUnlocked} onFoxUnlock={unlockFox}/>;
- if(workspace==='kobo'||workspace==='custom')return <KoboAnalysis key={workspace} workspace={workspace}/>;
- return <><div className={desktopStartup?'desktop-app-content':'startup-app-content'} aria-hidden={startupPhase!=='hidden'} inert={startupPhase!=='hidden'?true:undefined}><LegalPlatform onStartupReady={markStartupReady} checkSavedSource={desktopStartup&&openedFromHome}/></div>{startupPhase!=='hidden'&&<StartupScreen phase={startupPhase}/>}</>;
+ let content;
+ if(workspace==='welcome'){
+  content=<Welcome foxUnlocked={foxUnlocked} onFoxUnlock={unlockFox} update={update} onUpdateBlockedChange={setHomeUpdateBlocked}/>;
+ }else if(workspace==='kobo'||workspace==='custom'){
+  content=<KoboAnalysis key={workspace} workspace={workspace}/>;
+ }else{
+  content=<><div className={desktopStartup?'desktop-app-content':'startup-app-content'} aria-hidden={startupPhase!=='hidden'} inert={startupPhase!=='hidden'?true:undefined}><LegalPlatform onStartupReady={markStartupReady} checkSavedSource={desktopStartup&&openedFromHome}/></div>{startupPhase!=='hidden'&&<StartupScreen phase={startupPhase}/>}</>;
+ }
+ return <>{content}<AppUpdateDialog {...update}/></>;
 }
 
 export default function RootApp(){return <><WorkspaceApp/><KoboExportTray/><DownloadCloseDialog/></>}

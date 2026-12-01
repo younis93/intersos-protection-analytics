@@ -17,7 +17,7 @@ export function AppUpdateDialog({info, status, open, checking, checkError, check
 
   const standalone = Boolean(releaseUrl);
   const Icon = checking || updating ? RefreshCw : checkError || status?.phase === "error" ? CircleAlert : info?.available ? Download : CircleCheck;
-  return <div className="modal-backdrop">
+  return <div className={standalone ? "modal-backdrop" : "modal-backdrop app-update-backdrop"}>
     <section className={`update-modal glass${standalone ? " update-modal-standalone" : ""}`} role="dialog" aria-modal="true" aria-label="Application update">
       <div className="update-heading">
         <div className="update-icon" data-updating={checking || Boolean(updating)} data-error={Boolean(checkError)} aria-hidden="true">

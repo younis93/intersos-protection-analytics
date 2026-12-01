@@ -2,8 +2,7 @@ import {preloadAnalysisWorkspace} from './LazyKoboAnalysis';
 import CustomAnalysisIcon from './CustomAnalysisIcon';
 import './welcomeCompact.css';
 import './customAnalysis.css';
-import {AppUpdateDialog} from "./AppUpdateDialog";
-import {useAppUpdate} from "./useAppUpdate";
+import type {useAppUpdate} from './useAppUpdate';
 import {lazy,Suspense,useCallback,useEffect,useRef,useState} from 'react';
 import PumpkinIcon from './PumpkinIcon';
 import HalloweenTransition from './HalloweenTransition';
@@ -46,7 +45,7 @@ export const workspaces:WorkspaceDefinition[]=[
   {id:'custom',label:'Custom Analysis',description:'Import Excel or CSV data, configure your columns and build clear analysis, charts and reports.',route:'/custom',icon:CustomAnalysisIcon,accent:'teal',badge:'Excel & CSV analysis',enabled:true},
 ];
 
-export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:()=>void}){
+export default function Welcome({foxUnlocked,update,onUpdateBlockedChange}:{foxUnlocked:boolean;onFoxUnlock:()=>void;update:ReturnType<typeof useAppUpdate>;onUpdateBlockedChange:(blocked:boolean)=>void}){
   const [theme,setTheme]=useState<Theme>(()=>{
     const startupTheme=new URLSearchParams(window.location.search).get('appTheme');
     return (localStorage.getItem('app-theme') as Theme)||(startupTheme==='vice-city'?null:startupTheme as Theme|null)||'glass-light';
@@ -64,7 +63,10 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
   useEffect(()=>()=>{burnAudio.current?.dispose()},[]);
   const [manualPlay,setManualPlay]=useState(false),[pumpkinPulse,setPumpkinPulse]=useState(0);
   const homeLocked=(halloween&&manualPlay)||halloweenTransition!==null;
-  const manualPlayRef=useRef(false);manualPlayRef.current=homeLocked;
+  useEffect(()=>{
+    onUpdateBlockedChange(homeLocked);
+    return()=>onUpdateBlockedChange(false);
+  },[homeLocked,onUpdateBlockedChange]);
   const [koboIconMotion,setKoboIconMotion]=useState(0);
   const prepareWorkspace=(id:string)=>{
     if(id==='kobo')setKoboIconMotion(value=>value+1);
@@ -82,8 +84,6 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
   };
   useEffect(()=>{if(!startupNotice)return;const timer=window.setTimeout(()=>setStartupNotice(''),4000);return()=>window.clearTimeout(timer)},[startupNotice]);
   const [avatarRevealed,setAvatarRevealed]=useState(false);
-  const canAutoOpenUpdate=useCallback(()=>!manualPlayRef.current,[]);
-  const update=useAppUpdate(canAutoOpenUpdate);
   const {info:updateInfo,open:updateOpen,check:checkUpdates}=update;
   const weatherTest=import.meta.env.DEV&&new URLSearchParams(window.location.search).get('homeWeatherTest')==='1';
   const [testWeather,setTestWeather]=useState<HomeWeatherMode|null>(null);
@@ -185,6 +185,5 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
     </section>
     <footer className="welcome-footer" inert={homeLocked}><span>Designed for clear, local and decision-ready legal data review.</span><button type="button" className="designer-unlock" onClick={toggleAvatar} aria-pressed={avatarRevealed} aria-label={`${avatarRevealed?'Hide':'Reveal'} the cartoon boy`}>Designed by <strong>Younis Jamal</strong></button></footer>
     {!halloween&&RIVE_HOME_AVATAR_ENABLED&&avatarRevealed&&<HomeRiveAvatar disabled={false} phase="normal"/>}
-    <AppUpdateDialog {...update}/>
   </main>;
 }
