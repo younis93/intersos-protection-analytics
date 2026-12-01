@@ -922,14 +922,15 @@ class DownloadQueue:
                 if current_only and page_view is None and clear_status in FINISHED:
                     batch_id = self.current_batch_id or None
                 statuses = FINISHED | {'failed'} if clear_status == 'all' else {clear_status} if clear_status else FINISHED
-                archived = [replace(job, hidden=True) for job in targets if not job.hidden and job.status in statuses
+                archived = [job for job in targets if not job.hidden and job.status in statuses
                             and (self._current(job) if page_view is not None else
                                  not current_only or job.status == 'failed' or job.batch_id == self.current_batch_id)
                             and (not batch_id or job.batch_id == batch_id)]
                 with self.db:
                     for job in archived:
-                        self._write(job)
-                self.jobs.update((job.id, job) for job in archived)
+                        self._write(replace(job, hidden=True))
+                for job in archived:
+                    job.hidden = True
                 if archived:
                     self._mark_changed()
                 return self._mutation_snapshot(current_only, page_view)

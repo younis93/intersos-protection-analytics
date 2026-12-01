@@ -649,7 +649,7 @@ def test_failed_download_export_keeps_retry_columns_and_plain_text(tmp_path, mon
         reopened.close()
 
 
-def test_batch_results_and_duplicate_detection_survive_clearing_and_restart(tmp_path):
+def test_batch_results_and_duplicate_detection_survive_clearing_and_restart(tmp_path, monkeypatch):
     @contextmanager
     def transport(url, headers):
         yield Response(PNG), url
@@ -657,12 +657,22 @@ def test_batch_results_and_duplicate_detection_survive_clearing_and_restart(tmp_
     root = tmp_path / 'state'
     download = row(2)
     queue = make_queue(root, transport)
+    worker_finishing = Event()
+    allow_worker_to_finish = Event()
+
+    def hold_final_worker_save(_job):
+        worker_finishing.set()
+        allow_worker_to_finish.wait(5)
+
+    monkeypatch.setattr(queue, '_unlock_saved_attachment', hold_final_worker_save)
     try:
         batch = queue.submit(str(tmp_path), 3, [download], 'Cases.xlsx', 'Attachments')
         wait_for(queue, lambda entries: entries[0]['status'] == 'completed')
+        assert worker_finishing.wait(5)
         queue.action('clear', [], batch_id=batch['submittedBatchId'])
         assert not queue.snapshot()['items']
     finally:
+        allow_worker_to_finish.set()
         queue.close()
 
     reopened = make_queue(root, transport)
