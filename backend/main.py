@@ -10,6 +10,7 @@ import secrets
 import socket
 import sys
 import unicodedata
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
@@ -238,11 +239,18 @@ def load_initial_indicator_master() -> None:
 if os.getenv("INTERSOS_DEFER_LEGAL_LOAD", "").lower() not in {"1", "true", "yes"}:
     load_initial_indicator_master()
 
-app = FastAPI(title="Iraq Data Analysis API", version="1.0.0")
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        close_legal_downloads()
+
+
+app = FastAPI(title="Iraq Data Analysis API", version="1.0.0", lifespan=app_lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(legal_download_router)
 app.state.legal_download_workspace = lambda: legal_store
-app.add_event_handler('shutdown', close_legal_downloads)
 
 
 @app.middleware("http")
