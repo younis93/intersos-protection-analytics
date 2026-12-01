@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react';
-import {API} from './api';
 import type {HomeWeatherMode} from './homeWeather';
 
 let lastMode: HomeWeatherMode | null = null;
+const WEATHER_CONFIG_URL = 'https://raw.githubusercontent.com/younis93/intersos-protection-analytics/main/home-weather.json';
 
 export function useRemoteHomeWeather(enabled: boolean) {
   const [mode, setMode] = useState(lastMode);
@@ -14,7 +14,7 @@ export function useRemoteHomeWeather(enabled: boolean) {
       if (document.hidden || pending) return;
       pending = true;
       try {
-        const response = await fetch(`${API}/home/weather`, {cache: 'no-store', signal: controller.signal});
+        const response = await fetch(`${WEATHER_CONFIG_URL}?_=${Date.now()}`, {cache: 'no-store', signal: controller.signal});
         if (!response.ok) return;
         const value = (await response.json())?.mode;
         if (controller.signal.aborted || (value !== 'off' && value !== 'rain' && value !== 'snow')) return;
