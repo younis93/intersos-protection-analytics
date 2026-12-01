@@ -52,7 +52,7 @@ jobs:
           npm run build --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
           # Polars is used by legacy analytics tests. The desktop app uses pandas without Arrow.
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --add-data "$attachmentCodecs;attachment-codecs" --collect-all polars --collect-all cryptography --copy-metadata pypdf --collect-all pillow_heif --copy-metadata pillow-heif "$env:GITHUB_WORKSPACE\desktop_launcher.py"
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --add-data "$attachmentCodecs;attachment-codecs" --exclude-module polars --exclude-module pyarrow --collect-all cryptography --copy-metadata pypdf --collect-all pillow_heif --copy-metadata pillow-heif "$env:GITHUB_WORKSPACE\desktop_launcher.py"
           if ($LASTEXITCODE -ne 0) { throw "Desktop packaging failed." }
       - name: Sign application and build signed installer
         shell: pwsh
@@ -84,10 +84,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer signing failed." }
           Remove-Item certificate.pfx -Force
       - name: Generate update manifest
-        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.79'
+        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.80'
         run: python scripts/generate_update_manifest.py "$env:APP_VERSION" "${{ github.repository }}" "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" "release/update.json"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.79'
+        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.80'
         with:
           tag_name: v${{ env.APP_VERSION }}
           target_commitish: ${{ github.sha }}

@@ -224,6 +224,8 @@ if ($PythonSslPolicy -and (Test-Path -LiteralPath $PythonSslPolicy)) {
     $PyInstallerArgs += @('--add-data', "$PythonSslPolicy;.")
 }
 $PyInstallerArgs += @('--hidden-import', 'win32timezone', '--hidden-import', 'pythoncom', '--hidden-import', 'win32com.client', '--hidden-import', 'win32process', '--hidden-import', 'win32api', '--hidden-import', 'win32crypt')
+# Legacy analytics tests use Polars and Arrow. The desktop app uses pandas and openpyxl.
+$PyInstallerArgs += @('--exclude-module', 'polars', '--exclude-module', 'pyarrow')
 $PyInstallerArgs += @('--collect-all', 'cryptography')
 $PyInstallerArgs += @('--copy-metadata', 'pypdf')
 $PyInstallerArgs += @('--collect-all', 'pillow_heif', '--copy-metadata', 'pillow-heif')
