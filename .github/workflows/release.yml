@@ -83,13 +83,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer signing failed." }
           Remove-Item certificate.pfx -Force
       - name: Generate update manifest
-        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.77'
+        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.78'
         run: python scripts/generate_update_manifest.py "$env:APP_VERSION" "${{ github.repository }}" "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" "release/update.json"
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.77'
+        if: github.event_name == 'push' || github.ref == 'refs/heads/release/iraq-data-analysis-v1.0.78'
         with:
           tag_name: v${{ env.APP_VERSION }}
-          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          target_commitish: ${{ github.sha }}
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
           generate_release_notes: false
           body_path: RELEASE_NOTES.md
           files: |
