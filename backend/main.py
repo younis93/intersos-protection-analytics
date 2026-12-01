@@ -37,6 +37,7 @@ from .home_weather import read_home_weather
 from .import_progress import legal_import_tracker, ImportBusyError, ImportCancelled
 from .static_cache import static_cache_policy
 from .legal_page_cache import page as cache_legal_page
+from .legal_download_api import close_queue as close_legal_downloads, router as legal_download_router
 from .column_filters import ColumnFilter, apply_column_filters, value_page
 
 
@@ -239,11 +240,19 @@ if os.getenv("INTERSOS_DEFER_LEGAL_LOAD", "").lower() not in {"1", "true", "yes"
 
 app = FastAPI(title="Iraq Data Analysis API", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.include_router(legal_download_router)
+app.state.legal_download_workspace = lambda: legal_store
+app.add_event_handler('shutdown', close_legal_downloads)
 
 
 @app.middleware("http")
 async def prevent_stale_api_state(request, call_next):
     path = request.url.path.split('/')
+    if path[:4] == ['', 'api', 'legal', 'downloads']:
+        origin = request.headers.get('origin')
+        local_origins = {str(request.base_url).rstrip('/'), 'http://localhost:5173', 'http://127.0.0.1:5173'}
+        if request.url.hostname not in {'localhost', '127.0.0.1', '::1'} or (origin and origin not in local_origins):
+            return Response(status_code=403, content='Downloads are available in the local application.', headers={'Cache-Control': 'no-store'})
     if path[:3] == ['', 'api', 'assistant'] or (len(path) == 6 and path[-1] == 'assistant' and path[2] in {'custom', 'kobo'}):
         host = request.url.hostname
         origin = request.headers.get('origin')
@@ -906,7 +915,7 @@ def legal_explorer_export(export_format:str,request:LegalQuery):
 @app.post("/api/legal/case")
 @cache_legal_page(lambda: require_legal_store())
 def legal_case(request: CaseQuery):
-    try: return require_legal_store().case(request.query,request.filters,20,request.viewMode,request.page,request.pageSize,request.sortColumn,request.sortDirection,request.columns,column_filters=request.columnFilters)
+    try: return require_legal_store().case(request.query,request.filters,20,request.viewMode,request.page,request.pageSize,request.sortColumn,request.sortDirection,request.columns,column_filters=request.columnFilters,case_ids=request.caseIds)
     except ValueError as exc: raise HTTPException(400,str(exc)) from exc
 
 

@@ -17,14 +17,15 @@ export function transformStudioResult(result:StudioResult,options:StudioChartOpt
   const included=new Set(ranked.slice(0,limit));
   const excluded=sourceRows.filter(row=>!included.has(row));
   let rows=sourceRows.filter(row=>included.has(row));
-  const hasOther=excluded.length>0;
-  const displayCount=(row:string,column:string)=>row==='Other'?sum(excluded.map(item=>count(item,column))):count(row,column);
+  let otherLabel='Other';
+  while(sourceRows.includes(otherLabel))otherLabel+=' (grouped)';
+  const displayCount=(row:string,column:string)=>row===otherLabel?sum(excluded.map(item=>count(item,column))):count(row,column);
   const displayRowTotal=(row:string)=>sum(columns.map(column=>displayCount(row,column)));
   if(options.sort==='value-desc')rows.sort((a,b)=>displayRowTotal(b)-displayRowTotal(a)||a.localeCompare(b));
   if(options.sort==='value-asc')rows.sort((a,b)=>displayRowTotal(a)-displayRowTotal(b)||a.localeCompare(b));
   if(options.sort==='label-asc')rows.sort((a,b)=>a.localeCompare(b));
   if(options.sort==='label-desc')rows.sort((a,b)=>b.localeCompare(a));
-  if(hasOther)rows.push('Other');
+  if(excluded.length)rows.push(otherLabel);
   const completeTotal=result.total||sum(result.cells.map(cell=>cell.count));
   const seriesTotals=new Map(columns.map(column=>[column,sum(sourceRows.map(row=>count(row,column)))]));
   const cells=rows.flatMap(row=>columns.map(column=>{

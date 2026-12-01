@@ -70,6 +70,7 @@ import KoboQuestionGroups from './KoboQuestionGroups';
 import KoboImportReview from './KoboImportReview';
 import KoboProjectHeader from './KoboProjectHeader';
 import KoboIndicators from './KoboIndicators';
+import type {KoboIndicatorDefinition} from './koboIndicatorTypes';
 import KoboReview from './KoboReview';
 import KoboSavedViews from './KoboSavedViews';
 import {verifySavedViews,viewSignature} from './koboSavedViewState';
@@ -272,6 +273,7 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
  const[choicePanels,setChoicePanels]=useState({overview:true,report:true});
  useEffect(()=>{setWorkspaceTab('analysis');setChoicePanels({overview:true,report:true})},[route.split('/')[2]]);
  const[connectionSetupQuestion,setConnectionSetupQuestion]=useState<string|null>(null);
+ const[indicatorDraft,setIndicatorDraft]=useState<KoboIndicatorDefinition>();
  const[indicatorsOpen,setIndicatorsOpen]=useState(false),[qualityOpen,setQualityOpen]=useState(false),[conditionalQuestion,setConditionalQuestion]=useState(''),[conditionalStatus,setConditionalStatus]=useState<'open'|'ignored'|'excluded'>('open'),[conditionalCategory,setConditionalCategory]=useState<'all'|'conflicts'|'checks'|'missing'>('all'),[populationOpen,setPopulationOpen]=useState(false),[indicatorSelection,setIndicatorSelection]=useState<string|undefined>();
  const[analysisSettingsKey,setAnalysisSettingsKey]=useState('');
  const[settingsImport,setSettingsImport]=useState(false);
@@ -280,6 +282,7 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
  const fieldHideGuard=useRef(false);
  const[fieldFocus,setFieldFocus]=useState<{id?:string;restore?:boolean}|null>(null);
  const[renameProject,setRenameProject]=useState<{id:string;name:string}|null>(null);
+ const[assistantReviewGroup,setAssistantReviewGroup]=useState('');
  const[compare,setCompare]=useState<{projectId:string;questionId:string}|null>(null);
  const[filtersOpen,setFiltersOpen]=useState(true),[bulkOpen,setBulkOpen]=useState(false),[excelOptions,setExcelOptions]=useState<KoboExcelOptionsInput|null>(null);
  const[uploadNotice,setUploadNotice]=useState('');
@@ -300,7 +303,7 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
  useEffect(()=>{window.addEventListener('kobo-data-changed',receiveDataEdit);window.addEventListener('kobo-review-changed',receiveDataEdit);return()=>{window.removeEventListener('kobo-data-changed',receiveDataEdit);window.removeEventListener('kobo-review-changed',receiveDataEdit)}},[]);
  useEffect(()=>{if(!editNotice)return;const timer=window.setTimeout(()=>setEditNotice(null),12_000);return()=>window.clearTimeout(timer)},[editNotice]);
  const openCompare=useCurrentCallback((q:KoboResult)=>setCompare({projectId:pid,questionId:q.id}));
- useEffect(()=>{setQuestionFilter(null);setAnswerFilter(null);setAnswerManager(null);setEditNotice(null);setFieldToHide(null);setHiddenFieldNotice(null);setFieldFocus(null);fieldHideGuard.current=false;setUploadNotice('');setViewsOpen(false);setPopulationOpen(false);setQualityOpen(false);setIndicatorsOpen(false);setReportOpen(false);setSettingsImport(false);setRenameProject(null);setFiltersOpen(true);setCompare(null);setDrilldown(null);setManager(null)},[pid]);
+ useEffect(()=>{setQuestionFilter(null);setAnswerFilter(null);setAnswerManager(null);setEditNotice(null);setFieldToHide(null);setHiddenFieldNotice(null);setFieldFocus(null);fieldHideGuard.current=false;setUploadNotice('');setViewsOpen(false);setPopulationOpen(false);setQualityOpen(false);setIndicatorsOpen(false);setIndicatorDraft(undefined);setReportOpen(false);setSettingsImport(false);setRenameProject(null);setFiltersOpen(true);setCompare(null);setDrilldown(null);setManager(null)},[pid]);
  useEffect(()=>{if(pid&&route.endsWith('/report')){const canonical=`${routeBase}/${pid}`;window.history.replaceState(null,'',canonical);setRoute(canonical)}},[pid,route]);
  const refreshList=projectList.changed;
 
@@ -346,7 +349,26 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
   document.documentElement.dataset.theme=localStorage.getItem('app-theme')||document.documentElement.dataset.theme||'glass-light';
   return()=>{flush();if(nativeWindow.intersosFlushProjectSettings===finishSaves)delete nativeWindow.intersosFlushProjectSettings;window.removeEventListener('beforeunload',warnBeforeUnload);window.removeEventListener('hashchange',sync);window.removeEventListener('pagehide',closing);document.removeEventListener('visibilitychange',hidden)};
  },[]);
- useEffect(()=>{let active=true;setAnalysis(null);setProject(null);setSettings(null);setProjectFailure(null);setAnalysisError('');setAnalysisLoading(false);setProjectLoading(!!pid);if(!pid)return; const controller=new AbortController(); const open=()=>koboApi.get(pid,controller.signal); (pendingSaves.current?saveChain.current.catch(()=>{}).then(open):open()).then(p=>{if(active){setProject(p);setSettings(p.settings);lastSaved.current=JSON.stringify(p.settings);setSaveStatus('Saved locally')}}).catch(e=>{if(active)setProjectFailure({id:pid,message:errorMessage(e)})}).finally(()=>{if(active)setProjectLoading(false)});return()=>{active=false;controller.abort()}},[pid,projectAttempt]);
+ const openedAnalysis=useRef<{settings:KoboSettings;attempt:number}|null>(null);
+ useEffect(()=>{
+  openedAnalysis.current=null;
+  setAnalysis(null);setProject(null);setSettings(null);setProjectFailure(null);setAnalysisError('');setAnalysisLoading(false);setProjectLoading(!!pid);
+  if(!pid)return;
+  const controller=new AbortController();
+  const open=()=>koboApi.open(pid,controller.signal);
+  (pendingSaves.current?saveChain.current.catch(()=>{}).then(open):open()).then(({initialAnalysis,...p})=>{
+   if(controller.signal.aborted)return;
+   const key=JSON.stringify(p.settings);
+   if(initialAnalysis){
+    openedAnalysis.current={settings:p.settings,attempt:analysisAttempt};
+    setAnalysis(initialAnalysis);setAnalysisSettingsKey(key);
+   }
+   lastSaved.current=key;
+   setProject(p);setSettings(p.settings);setSaveStatus('Saved locally');
+  }).catch(e=>{if(!controller.signal.aborted)setProjectFailure({id:pid,message:errorMessage(e)})})
+   .finally(()=>{if(!controller.signal.aborted)setProjectLoading(false)});
+  return()=>controller.abort();
+ },[pid,projectAttempt]);
  useEffect(()=>{
   if(!project||!settings||importingSettings.current)return;
   if(JSON.stringify(settings)===lastSaved.current&&!pendingSaves.current){setSaveStatus('Saved locally');return}
@@ -354,7 +376,11 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
   const timer=saveTimer.current=setTimeout(()=>void flushLatest().catch(issue=>setError(errorMessage(issue))),500);
   return()=>clearTimeout(timer);
  },[project?.id,settings]);
- useEffect(()=>{if(!project||project.id!==pid||!settings)return;const controller=new AbortController();setAnalysisLoading(true);setAnalysisError('');const run=()=>koboApi.analyze(project.id,settings,controller.signal).then(a=>{if(!controller.signal.aborted){setAnalysis(previous=>retainAnswerVisibilityOrder(previous,a));setAnalysisSettingsKey(JSON.stringify(settings))}}).catch(e=>{if(!controller.signal.aborted)setAnalysisError(errorMessage(e))}).finally(()=>{if(!controller.signal.aborted)setAnalysisLoading(false)});
+ useEffect(()=>{
+ if(!project||project.id!==pid||!settings)return;
+ if(openedAnalysis.current?.settings===settings&&openedAnalysis.current.attempt===analysisAttempt)return;
+ openedAnalysis.current=null;
+ const controller=new AbortController();setAnalysisLoading(true);setAnalysisError('');const run=()=>koboApi.analyze(project.id,settings,controller.signal).then(a=>{if(!controller.signal.aborted){setAnalysis(previous=>retainAnswerVisibilityOrder(previous,a));setAnalysisSettingsKey(JSON.stringify(settings))}}).catch(e=>{if(!controller.signal.aborted)setAnalysisError(errorMessage(e))}).finally(()=>{if(!controller.signal.aborted)setAnalysisLoading(false)});
  const timer=settings===project.settings?undefined:setTimeout(run,220);if(timer===undefined)void run();
  return()=>{clearTimeout(timer);controller.abort()}},[pid,project?.id,settings,analysisAttempt]);
  const copyAllPivots=async()=>{
@@ -519,8 +545,8 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
   {isCustom&&(importOpen||reviewImport)&&<CustomColumnSetup project={reviewImport&&currentProject?currentProject:undefined} replaceFile={replaceFiles} onBeforeSave={saveNow} onClose={()=>{setImportOpen(false);setReviewImport(false);setReplaceFiles(false)}} onSaved={(p,reused)=>{setUploadNotice(reused?'Data updated using previous settings.':'');lastSaved.current=JSON.stringify(p.settings);setProject(p);setSettings(p.settings);setSaveStatus('Saved locally');setImportOpen(false);setReviewImport(false);setReplaceFiles(false);setAnalysis(null);setAnalysisAttempt(value=>value+1);void refreshList();window.location.hash=`${routeBase}/${p.id}`}}/>}
   {viewsOpen&&currentProject&&settings&&<KoboSavedViews key={pid} project={currentProject} settings={settings} analysis={analysis||undefined} resetting={viewResetting} onResetView={resetCurrentView} onSave={applySharedSettings} onClose={()=>setViewsOpen(false)}/>}
   {populationOpen&&currentProject&&settings&&<KoboPopulationCompare project={currentProject} settings={settings} onClose={()=>setPopulationOpen(false)}/>}
-  {qualityOpen&&currentProject&&settings&&<KoboReview onNotesReviewed={setProject} onConditionSetup={async question=>{if(currentProject.form.questions.find(q=>q.id===question)?.connectionSetup?.pending){await flushLatest();setConnectionSetupQuestion(question);return}const result=await koboApi.previewQuestion(currentProject.id,settings,question);setQualityOpen(false);setCustom({...result,connectionEditor:true})}} initialConditionalCategory={conditionalCategory} initialConditionalStatus={conditionalStatus} initialConditionalQuestion={conditionalQuestion} project={currentProject} settings={settings} onClose={()=>{setQualityOpen(false);setConditionalQuestion('')}} onImport={()=>{setQualityOpen(false);setReviewImport(true)}} onIndicators={id=>{setQualityOpen(false);setIndicatorSelection(id);setIndicatorsOpen(true)}}/>}
-  {indicatorsOpen&&currentProject&&settings&&<KoboIndicators initialSelection={indicatorSelection} key={pid} project={currentProject} settings={settings} onSave={applySharedSettings} onClose={()=>{setIndicatorsOpen(false)}}/>}
+  {qualityOpen&&currentProject&&settings&&<KoboReview onNotesReviewed={setProject} onConditionSetup={async question=>{if(currentProject.form.questions.find(q=>q.id===question)?.connectionSetup?.pending){await flushLatest();setConnectionSetupQuestion(question);return}const result=await koboApi.previewQuestion(currentProject.id,settings,question);setQualityOpen(false);setCustom({...result,connectionEditor:true})}} initialGroup={assistantReviewGroup} initialConditionalCategory={conditionalCategory} initialConditionalStatus={conditionalStatus} initialConditionalQuestion={conditionalQuestion} project={currentProject} settings={settings} onClose={()=>{setQualityOpen(false);setConditionalQuestion('');setAssistantReviewGroup('')}} onImport={()=>{setQualityOpen(false);setReviewImport(true)}} onIndicators={id=>{setQualityOpen(false);setIndicatorSelection(id);setIndicatorsOpen(true)}}/>}
+  {indicatorsOpen&&currentProject&&settings&&<KoboIndicators initialSelection={indicatorSelection} initialDraft={indicatorDraft} key={pid} project={currentProject} settings={settings} onSave={applySharedSettings} onClose={()=>{setIndicatorsOpen(false);setIndicatorDraft(undefined)}}/>}
   {reportOpen&&currentProject&&analysis&&<KoboReportPrompt key={pid} project={currentProject} analysis={analysis} busy={reportBusy} onClose={()=>setReportOpen(false)}/>}
   {settingsImport&&currentProject&&settings&&<KoboSettingsImport key={pid} project={currentProject} settings={settings} onClose={()=>setSettingsImport(false)} onApply={applySharedSettings}/>}
   {renameProject&&<KoboRenameProject key={renameProject.id} getProject={async()=>currentProject?.id===renameProject.id?structuredClone(currentProject):koboApi.get(renameProject.id)} onApplySettings={async next=>{if(currentProject?.id===renameProject.id)await applySharedSettings(next);else await koboApi.save(renameProject.id,next);await refreshList()}} project={renameProject} onClose={()=>setRenameProject(null)} onSaved={saved=>{void projectList.changed(items=>items.map(item=>item.id===saved.id?saved:item));setProject(current=>current?.id===saved.id?{...current,name:saved.name}:current);setRenameProject(null)}}/>}
@@ -552,7 +578,7 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
  </>}>
 {error&&<div className="kobo-error glass" role="alert"><span>{error}</span><button className="soft" aria-label="Dismiss error" onClick={()=>setError('')}><X/></button></div>}
   {!pid?<KoboProjects onImported={id=>{void refreshList();window.location.hash=`${routeBase}/${id}`}} projects={listState.projects} loading={listState.loading} listError={listState.error} onRetry={()=>void projectList.refresh()} onCreate={()=>setImportOpen(true)} onRename={setRenameProject} onDelete={project=>{setDeleteError('');setDeleteProject(project)}}/>:!currentProject||!settings?projectFailure?.id===pid?<KoboLoadError stage="project" message={projectFailure.message} onRetry={()=>{setProjectFailure(null);setProjectAttempt(value=>value+1)}}/>:<KoboProjectSkeleton stage="project"/>:<>
-   {createPortal(copyProgress?<NotificationToast message={copyProgress} label="Copying tables" variant="progress"/>:bulkClipboard.notification,document.body)}{projectTransfer.view}<KoboProjectHeader saveStatus={saveStatus} onQualityReview={()=>{setConditionalQuestion('');setConditionalStatus('open');setConditionalCategory('all');setQualityOpen(true)}} onCopyAll={()=>void copyAllPivots()} copyProgress={copyProgress} backupBusy={backupBusy} onBackup={()=>projectTransfer.exportProject(async(password,includeSettings)=>{setBackupBusy(true);try{await saveNow();await downloadBackup(pid,password,includeSettings)}finally{setBackupBusy(false)}})} onIndicators={()=>{setIndicatorSelection(undefined);setIndicatorsOpen(true)}} project={currentProject} onRename={()=>setRenameProject(currentProject)} counts={analysis} exportDisabled={loading||!analysis?.questions.length} onReupload={()=>{setUploadNotice('');setReplaceFiles(true);setReviewImport(true)}} onReview={()=>setReviewImport(true)} onPdf={()=>void exportPdf()} onExcel={()=>exportExcel()} onBinaryExcel={()=>exportExcel('','binary')}/>
+   {createPortal(copyProgress?<NotificationToast message={copyProgress} label="Copying tables" variant="progress"/>:bulkClipboard.notification,document.body)}{projectTransfer.view}<KoboProjectHeader saveStatus={saveStatus} onQualityReview={()=>{setAssistantReviewGroup('');setConditionalQuestion('');setConditionalStatus('open');setConditionalCategory('all');setQualityOpen(true)}} onCopyAll={()=>void copyAllPivots()} copyProgress={copyProgress} backupBusy={backupBusy} onBackup={()=>projectTransfer.exportProject(async(password,includeSettings)=>{setBackupBusy(true);try{await saveNow();await downloadBackup(pid,password,includeSettings)}finally{setBackupBusy(false)}})} onIndicators={()=>{setIndicatorSelection(undefined);setIndicatorsOpen(true)}} project={currentProject} onRename={()=>setRenameProject(currentProject)} counts={analysis} exportDisabled={loading||!analysis?.questions.length} onReupload={()=>{setUploadNotice('');setReplaceFiles(true);setReviewImport(true)}} onReview={()=>setReviewImport(true)} onPdf={()=>void exportPdf()} onExcel={()=>exportExcel()} onBinaryExcel={()=>exportExcel('','binary')}/>
    <KoboMobileWorkspaceSelector value={workspaceTab} onChange={setWorkspaceTab} onQuestionFlow={isCustom?undefined:()=>void navigate(`#/kobo/${pid}/question-flow`)}/>
    {workspaceTab!=='analysis'&&<><div className="kobo-filter-surface kobo-workspace-filters">{renderFilters(false)}</div>{reportBusy&&<p role="status">{analysisError?'Resolve the analysis error to view this workspace.':'Updating analysis...'}</p>}{analysis&&<KoboWorkspaceTools key={pid} project={currentProject} settings={settings} analysis={analysis} tab={workspaceTab} choicesOpen={workspaceTab==='report'?choicePanels.report:choicePanels.overview} onChoicesOpenChange={open=>{if(workspaceTab==='overview'||workspaceTab==='report')setChoicePanels(current=>({...current,[workspaceTab]:open}))}} busy={reportBusy} onChange={change} onSave={saveNow} onApplySettings={applySharedSettings}/>}</>}
    {isCustom&&hiddenFieldNotice&&hiddenFieldNotice.projectId===pid&&<div className="kobo-field-hidden-notice" role="status" aria-live="polite" aria-atomic="true"><KoboVisibilityStateIcon hidden/><span><strong dir="auto">{hiddenFieldNotice.label}</strong> is hidden from analysis and exports.</span><button type="button" className="soft" onClick={undoHideField}>Undo</button></div>}

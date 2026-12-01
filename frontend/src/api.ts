@@ -100,7 +100,7 @@ export const getStudio = (
     signal,
   }).then(parse<StudioResult>);
 export const getLegalStudio = (dataset:string,rowDimension:string,columnDimension:string,filters:Filters,measure:string,signal?:AbortSignal,secondColumnDimension="") => fetch(`${API}/legal/studio`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dataset,rowDimension,columnDimension,secondColumnDimension,filters,measure}),signal}).then(parse<StudioResult>);
-export const getLegalAnalyticsDashboard = (query:{dataset:string;filters:Filters;search:string;page:number;pageSize:number;sortColumn:string;sortDirection:"asc"|"desc";columnFilters?:import('./columnFilters').ColumnFilter[]},signal?:AbortSignal) => fetch(`${API}/legal/analytics-dashboard`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(query),signal}).then(parse<LegalAnalyticsDashboard>);
+export const getLegalAnalyticsDashboard = ({columnFilters=[],...query}:{dataset:string;filters:Filters;search:string;page:number;pageSize:number;sortColumn:string;sortDirection:"asc"|"desc";columnFilters?:import('./columnFilters').ColumnFilter[]},signal?:AbortSignal) => fetch(`${API}/legal/analytics-dashboard`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...query,...(columnFilters.length?{columnFilters}:{})}),signal}).then(parse<LegalAnalyticsDashboard>);
 export interface ExplorerQuery {
   sheetId: string;
   search: string;
@@ -445,13 +445,13 @@ export const exportTableWorkbookSheets = async (filename:string,sheets:{title:st
 export const getLegalCase = (
   query: string,
   filters: Record<string, string[]> = {},
-  options: {viewMode?: "cards" | "table";page?: number;pageSize?: number;sortColumn?: string;sortDirection?: "asc" | "desc";columns?:string[];columnFilters?:import("./columnFilters").ColumnFilter[]} = {},
+  {columnFilters=[],...options}: {caseIds?: string[];viewMode?: "cards" | "table";page?: number;pageSize?: number;sortColumn?: string;sortDirection?: "asc" | "desc";columns?:string[];columnFilters?:import("./columnFilters").ColumnFilter[]} = {},
   signal?: AbortSignal,
 ) =>
   fetch(`${API}/legal/case`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, filters, ...options }),
+    body: JSON.stringify({ query, filters, ...options, ...(columnFilters.length?{columnFilters}:{}) }),
     signal,
   }).then(parse<{ query: string; cases: any[];rows:any[];columns:{key:string;label:string;dataset:string}[];availableColumns:{key:string;label:string;dataset:string}[];totalRows:number;totalCases:number;page:number;pageSize:number }>);
 export const getLegalCaseFilters = (signal?: AbortSignal,filters:Record<string,string[]>={},query="") =>

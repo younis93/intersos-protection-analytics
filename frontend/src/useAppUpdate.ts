@@ -5,7 +5,9 @@ import type {UpdateCheck, UpdateStatus} from "./types";
 export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const activeUpdatePhases = ["downloading", "verifying", "installing", "restarting"];
 
-export function useAppUpdate(canAutoOpen?: () => boolean) {
+const defaultClient = {check: checkForUpdates, status: getUpdateStatus, install: installUpdate};
+
+export function useAppUpdate(canAutoOpen?: () => boolean, client = defaultClient, notifyOnNewVersion = false) {
   const [info, setInfo] = useState<UpdateCheck | null>(null);
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [open, setOpen] = useState(false);
@@ -14,12 +16,13 @@ export function useAppUpdate(canAutoOpen?: () => boolean) {
   const pending = useRef<Promise<UpdateCheck | undefined> | null>(null);
   const mounted = useRef(false);
   const openedManually = useRef(false);
+  const notifiedVersion = useRef<string | undefined>(undefined);
 
   const refresh = useCallback(() => {
     if (pending.current) return pending.current;
     setChecking(true);
     setCheckError("");
-    const request = checkForUpdates()
+    const request = client.check()
       .then(result => {
         if (result.checkFailed) {
           if (mounted.current) setCheckError(result.message || "Try checking again in a moment.");
@@ -38,40 +41,47 @@ export function useAppUpdate(canAutoOpen?: () => boolean) {
       });
     pending.current = request;
     return request;
-  }, []);
+  }, [client]);
 
   useEffect(() => {
     let active = true;
     mounted.current = true;
-    void refresh().then(result => {
-      if (active && result?.available && !openedManually.current && (canAutoOpen?.() ?? true)) {
-        setOpen(true);
-      }
-    });
-    const timer = window.setInterval(() => void refresh(), UPDATE_CHECK_INTERVAL_MS);
+    async function checkAutomatically() {
+      const result = await refresh();
+      if (!active || !result?.available || !(canAutoOpen?.() ?? true)) return;
+      if (notifyOnNewVersion) {
+        if (!result.latestVersion || notifiedVersion.current === result.latestVersion) return;
+        notifiedVersion.current = result.latestVersion;
+      } else if (openedManually.current) return;
+      setOpen(true);
+    }
+    void checkAutomatically();
+    const timer = window.setInterval(() => {
+      void (notifyOnNewVersion ? checkAutomatically() : refresh());
+    }, UPDATE_CHECK_INTERVAL_MS);
     return () => {
       active = false;
       mounted.current = false;
       window.clearInterval(timer);
     };
-  }, [canAutoOpen, refresh]);
+  }, [canAutoOpen, refresh, notifyOnNewVersion]);
 
   const phase = status?.phase;
   useEffect(() => {
     if (!phase || !activeUpdatePhases.includes(phase)) return;
     const timer = window.setInterval(() => {
-      void getUpdateStatus().then(setStatus).catch(() => undefined);
+      void client.status().then(setStatus).catch(() => undefined);
     }, 700);
     return () => window.clearInterval(timer);
-  }, [phase]);
+  }, [phase, client]);
 
-  const check = () => {
+  const check = useCallback(() => {
     openedManually.current = true;
     setOpen(true);
     void refresh();
-  };
+  }, [refresh]);
   const install = () => {
-    void installUpdate().then(setStatus).catch((error: Error) => {
+    void client.install().then(setStatus).catch((error: Error) => {
       setStatus({phase: "error", progress: 0, error: error.message, currentVersion: info?.currentVersion ?? ""});
     });
   };

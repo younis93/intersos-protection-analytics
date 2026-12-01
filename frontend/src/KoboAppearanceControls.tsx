@@ -5,9 +5,9 @@ import {RotateCcw} from 'lucide-react';
 import {AppSelect} from './SelectionControls';
 import KoboSettingsSelect from './KoboSettingsSelect';
 import {supportsBarLabelPosition} from './koboDataLabels';
-import {answerSizeRange,appearanceDefaults,barWidthRange,chartHeights,chartWidthPresets,chartWidths,koboAnswerSizeOptions,koboChartFonts,resolveAppearance,type KoboAppearance} from './koboAppearance';
+import {answerSizeRange,appearanceDefaults,barHeightRange,barSpacingRange,barWidthRange,chartHeights,chartWidthPresets,chartWidths,koboAnswerSizeOptions,koboChartFonts,resolveAppearance,type KoboAppearance} from './koboAppearance';
 const controls:{key:keyof KoboAppearance;label:string;options:[string,string][]}[]=[
- {key:'labelPosition',label:'Value label position',options:[['outside','Outside'],['inside','Inside']]},
+ {key:'labelPosition',label:'Value label position',options:[['outside','Outside end'],['inside','Inside end'],['center','Center'],['callout','Callout']]},
  {key:'zeroPercentLabels',label:'0% labels',options:[['show','Show'],['hide','Hide']]},
  {key:'legend',label:'Legend',options:[['auto','Automatic'],['top','Top'],['bottom','Bottom'],['left','Left side'],['right','Right side'],['hidden','Hidden']]},
  {key:'legendAlign',label:'Legend alignment',options:[['left','Left'],['center','Center'],['right','Right']]},
@@ -23,6 +23,8 @@ const controls:{key:keyof KoboAppearance;label:string;options:[string,string][]}
  {key:'categoryLabelLines',label:'Maximum lines',options:[['0','Automatic'],...([1,2,3,4,5].map(lines=>[String(lines),String(lines)] as [string,string]))]},
  {key:'grid',label:'Gridlines',options:[['show','Show'],['hide','Hide']]},
  {key:'bars',label:'Breakdown bars',options:[['group','Grouped'],['stack','Stacked']]},
+ {key:'barHeightMode',label:'Bar height',options:[['auto','Automatic'],['custom','Custom']]},
+ {key:'barSpacing',label:'Bar spacing',options:[['auto','Automatic'],['custom','Custom']]},
  {key:'barWidth',label:'Bar width',options:[['narrow','Narrow'],['medium','Medium'],['standard','Standard'],['custom','Custom']]},
  {key:'answerSpacing',label:'Answer spacing',options:[['compact','Compact'],['standard','Standard'],['spacious','Spacious']]},
 ];
@@ -42,7 +44,7 @@ const groups:{title:string;keys:AppearanceKey[]}[]=[
  {title:'Typography',keys:['fontFamily','fontSize']},
  {title:'Values & labels',keys:['labelPosition','zeroPercentLabels']},
  {title:'Category labels',keys:['categoryLabels','categoryLabelSize','categoryLabelLines']},
- {title:'Chart layout',keys:['chartWidthMode','height','valueAxis','horizontalAxisLine','verticalAxisLine','grid','legend','legendAlign','legendVerticalAlign','bars','barWidth','answerSpacing']},
+ {title:'Chart layout',keys:['chartWidthMode','height','valueAxis','horizontalAxisLine','verticalAxisLine','grid','legend','legendAlign','legendVerticalAlign','bars','barWidth','barSpacing','barHeightMode','answerSpacing']},
 ];
 
 export function gridlineChoice(grid:KoboAppearance['grid'],chart:string){
@@ -71,7 +73,11 @@ export function appearanceSettingApplies(key:AppearanceKey,context:AppearanceCon
   case 'legendAlign':return chart!=='heatmap'&&(legend==='top'||legend==='bottom'||legend==='auto'&&(context.automaticLegend??(breakdowns||slices||!!trend)));
   case 'legendVerticalAlign':return chart!=='heatmap'&&['left','right'].includes(legend);
   case 'barWidth':
+  case 'barSpacing':
+  case 'customBarSpacing':
   case 'customBarWidth':return chart==='bar'||chart==='column';
+  case 'barHeightMode':
+  case 'barHeight':return chart==='column';
   case 'answerSpacing':return chart==='bar';
   case 'bars':return !calculated&&!measured&&breakdowns&&(chart==='bar'||chart==='column');
   default:return true;
@@ -100,10 +106,10 @@ function chartValueChoice(context:AppearanceContext):ChartValueChoice|'custom'{
 }
 
 export function ChartDimensionSlider({dimension,label,id,value,min,max,mixed,onChange}:{
- dimension:'Width'|'Height'|'Answer size'|'Bar width';label?:string;id:string;value:number;min:number;max:number;mixed:boolean;onChange:(value:number)=>void;
+ dimension:'Width'|'Height'|'Answer size'|'Bar width'|'Bar spacing'|'Bar height';label?:string;id:string;value:number;min:number;max:number;mixed:boolean;onChange:(value:number)=>void;
 }){
  const progress=(value-min)/(max-min)*100;
- const percent=dimension==='Bar width';
+ const percent=dimension==='Bar width'||dimension==='Bar spacing'||dimension==='Bar height';
  const display=(amount:number)=>percent?`${amount}%`:`${amount} px`;
  return <div className="kobo-custom-chart-width">
   <div className="kobo-chart-width-heading">
@@ -130,6 +136,8 @@ export default function KoboAppearanceControls({
  const mixedWidth=bulk&&value?.chartWidth===undefined&&mixedKeys.includes('chartWidth');
  const customHeight=value?.customHeight??sharedValues?.customHeight??0;
  const customBarWidth=value?.customBarWidth??sharedValues?.customBarWidth??barWidthRange.initial;
+ const customBarSpacing=value?.customBarSpacing??sharedValues?.customBarSpacing??barSpacingRange.initial;
+ const mixedBarSpacing=bulk&&value?.customBarSpacing===undefined&&mixedKeys.includes('customBarSpacing');
  const mixedBarWidth=bulk&&value?.customBarWidth===undefined&&mixedKeys.includes('customBarWidth');
  const contexts=targets??[{chart,breakdowns,measured,calculated,legacyMeasure,trend,automaticLegend,appearance:value}];
  const mixedHeight=bulk&&value?.customHeight===undefined&&mixedKeys.includes('customHeight');
@@ -156,6 +164,8 @@ export default function KoboAppearanceControls({
   if(key==='chartWidthMode')delete next.chartWidth;
   if(key==='height')delete next.customHeight;
   if(key==='barWidth')delete next.customBarWidth;
+  if(key==='barSpacing')delete next.customBarSpacing;
+  if(key==='barHeightMode')delete next.barHeight;
   onChange(next);
  };
  const valueOnly=contexts.length>0&&contexts.every(context=>context.measured||context.legacyMeasure);
@@ -196,7 +206,7 @@ export default function KoboAppearanceControls({
   {groups.map(group=>{
    const fields=group.keys.map(key=>{
     if(typography&&(key==='fontFamily'||key==='fontSize'))return null;
-    const changed=value?.[key]!==undefined||key==='height'&&value?.customHeight!==undefined;
+    const changed=value?.[key]!==undefined||key==='height'&&value?.customHeight!==undefined||key==='barHeightMode'&&value?.barHeight!==undefined;
     const relevant=contexts.filter(context=>appearanceSettingApplies(key,context));
     const applicable=relevant.length>0;
     if(!applicable&&!(bulk&&changed))return null;
@@ -213,8 +223,8 @@ export default function KoboAppearanceControls({
     const displayed=!mixed&&key==='grid'?gridlineChoice(selection as KoboAppearance['grid'],chart)
      :!mixed&&!options.some(([id])=>id===selection)?options[0][0]:selection;
     return <div className="kobo-appearance-control" key={key}>
-     {bulk&&<KoboBulkSettingHeading label={control.label} changed={changed||key==='chartWidthMode'&&value?.chartWidth!==undefined||key==='barWidth'&&value?.customBarWidth!==undefined} mixed={mixed} onUndo={()=>undo(key)}/>}
-     {!applicable?<small>This change does not apply to the current charts.</small>:options.length===2?
+     {bulk&&<KoboBulkSettingHeading label={control.label} changed={changed||key==='chartWidthMode'&&value?.chartWidth!==undefined||key==='barWidth'&&value?.customBarWidth!==undefined||key==='barSpacing'&&value?.customBarSpacing!==undefined} mixed={mixed} onUndo={()=>undo(key)}/>}
+     {!applicable?<small>This change does not apply to the current charts.</small>:options.length===2&&key!=='barSpacing'&&key!=='barHeightMode'?
       <fieldset className="kobo-appearance-radios">
        <legend>{control.label}</legend>
        {mixed&&<small className="kobo-appearance-mixed">Mixed values - choose an option to apply</small>}
@@ -230,6 +240,11 @@ export default function KoboAppearanceControls({
       min={chartHeights.min} max={chartHeights.max} mixed={mixedHeight} onChange={customHeight=>onChange({...value,customHeight})}/>}
      {key==='barWidth'&&displayed==='custom'&&<ChartDimensionSlider dimension="Bar width" id={`${radioId}-bar-width`} value={customBarWidth}
       min={barWidthRange.min} max={barWidthRange.max} mixed={mixedBarWidth} onChange={customBarWidth=>onChange({...value,customBarWidth})}/>}
+     {applicable&&key==='barSpacing'&&displayed==='custom'&&<ChartDimensionSlider dimension="Bar spacing" label="Bar spacing adjustment" id={`${radioId}-bar-spacing`} value={customBarSpacing}
+      min={barSpacingRange.min} max={barSpacingRange.max} mixed={mixedBarSpacing} onChange={customBarSpacing=>onChange({...value,customBarSpacing})}/>}
+     {applicable&&key==='barHeightMode'&&displayed==='custom'&&<ChartDimensionSlider dimension="Bar height" label="Bar height adjustment" id={`${radioId}-bar-height`}
+      value={value?.barHeight??sharedValues?.barHeight??barHeightRange.initial} min={barHeightRange.min} max={barHeightRange.max}
+      mixed={bulk&&value?.barHeight===undefined&&mixedKeys.includes('barHeight')} onChange={barHeight=>onChange({...value,barHeight})}/>}
      {applicable&&key==='labelPosition'&&selection==='inside'&&<small>{!bulk&&breakdowns&&resolved.bars==='stack'
       ?'Values that cannot fit in a stacked segment are available on hover.':'Values that cannot fit inside an unstacked bar appear just outside it.'}</small>}
      {applicable&&key==='labelPosition'&&selection==='outside'&&(bulk||breakdowns&&resolved.bars==='stack')&&<small>Stacked bars use automatic placement.</small>}

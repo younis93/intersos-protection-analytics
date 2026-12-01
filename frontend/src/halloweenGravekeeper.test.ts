@@ -48,7 +48,7 @@ describe('Gravekeeper encounter',()=>{
     stepHunt(hunt,idle,1/60);
     expect(hunt.boss?.phase).toBe('arrival');
     expect(hunt.boss?.health).toBe(BOSSES[3].health);
-    expect(hunt.boss?.index).toBe(3);
+    expect(hunt.boss).toMatchObject({index:3});
     const remaining=hunt.boss?.remaining;
     handoffHunt(hunt,'manual');
     stepHunt(hunt,idle,1/60);
@@ -387,21 +387,33 @@ describe('boss ladder and rewards',()=>{
     expect(hunt.abilities[1]).toBe(14);
   });
 
-  it('opens the exit after the siege and records victory on arrival',()=>{
+  it.each(['manual','auto'] as const)('continues through the gate in %s with progress intact',mode=>{
     const hunt=createHunt(1440,900);
-    controlHunt(hunt,'manual');
-    hunt.defeated=4;hunt.rewardPending=true;hunt.abilities=[3,4,5,0];
-    expect(chooseUpgrade(hunt,'focus')).toBe(true);
-    expect(hunt.abilities).toEqual([0,0,0,0]);
-    hunt.mage=escapePoint(hunt);
-    stepHunt(hunt,idle,1/60);
-    expect(hunt.won).toBe(false);
-    hunt.time=hunt.siegeUntil!;
-    stepHunt(hunt,idle,1/60);
-    expect(hunt.won).toBe(true);
-    controlHunt(hunt,'manual');
-    expect(hunt.won).toBe(false);
-    expect(hunt.siegeUntil).toBeNull();
+    controlHunt(hunt,mode);
+    for(const defeated of [4,8,12]){
+      hunt.boss=null;hunt.defeated=defeated;hunt.rewardPending=true;hunt.abilities=[3,4,5,0];
+      hunt.score=defeated*10;
+      expect(chooseUpgrade(hunt,defeated===4?'vitality':'focus')).toBe(true);
+      expect(hunt.abilities).toEqual([0,0,0,0]);
+      const siegeUntil=hunt.siegeUntil!;
+      hunt.mage=escapePoint(hunt);
+      hunt.time=siegeUntil-1;
+      stepHunt(hunt,idle,1/60);
+      expect(hunt.siegeUntil).toBe(siegeUntil);
+      expect(hunt.boss).toBeNull();
+      hunt.mage=escapePoint(hunt);
+      hunt.time=siegeUntil;
+      stepHunt(hunt,idle,1/60);
+      expect(hunt.siegeUntil).toBeNull();
+      expect(hunt.nextBossAt).toBeCloseTo(hunt.time+25);
+      expect(hunt.defeated).toBe(defeated);
+      expect(hunt.score).toBe(defeated*10);
+      expect(hunt.maxHealth).toBe(4);
+      expect(hunt.abilities).toEqual([0,0,0,0]);
+      hunt.time=hunt.nextBossAt;
+      stepHunt(hunt,idle,1/60);
+      expect(hunt.boss).toMatchObject({index:3});
+    }
   });
 
   it.each(['manual','auto'] as const)('advances through all four bosses in %s',mode=>{
@@ -449,6 +461,7 @@ describe('boss ladder and rewards',()=>{
     hunt.time+=30;
     stepHunt(hunt,idle,1/60);
     expect(hunt.boss).toBeNull();
+    expect(hunt.siegeUntil).not.toBeNull();
     expect(hunt.focus).toBe(3);
     expect(hunt.maxHealth).toBe(4);
     controlHunt(hunt,mode);

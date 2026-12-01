@@ -53,8 +53,9 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
   });
   const [fullscreen,setFullscreen]=useState(false);
   const [halloween,setHalloween]=useState(false);
+  const viceCity=false;
   const glassCards=useRef<HTMLDivElement>(null);
-  const showCardGlass=!halloween&&(theme==='glass-light'||theme==='glass-dark');
+  const showCardGlass=!viceCity&&!halloween&&(theme==='glass-light'||theme==='glass-dark');
   useEffect(()=>{
     if(showCardGlass&&glassCards.current)return mountHomeCardRefraction(glassCards.current);
   },[showCardGlass]);
@@ -88,8 +89,14 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
   const [testWeather,setTestWeather]=useState<HomeWeatherMode|null>(null);
   const remoteWeather=useRemoteHomeWeather(!weatherTest);
   const weather=weatherTest?testWeather:remoteWeather;
-  const toggleTestWeather=(mode:HomeWeatherMode)=>setTestWeather(current=>current===mode?null:mode);
   const weatherAudio=useRef<ReturnType<typeof createHomeWeatherAudio>>(null);
+  const toggleTestWeather=(mode:HomeWeatherMode)=>{
+    if(testWeather!==mode&&!document.hidden){
+      weatherAudio.current??=createHomeWeatherAudio();
+      weatherAudio.current?.unlock();
+    }
+    setTestWeather(current=>current===mode?null:mode);
+  };
   const playSnowmanCue=useCallback((cue:SnowmanCue)=>weatherAudio.current?.playSnowmanCue(cue),[]);
   const home=useRef<HTMLElement>(null);
   const weatherScene=useRef<ReturnType<typeof mountHomeWeather>>(undefined);
@@ -102,7 +109,7 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
   },[]);
   useEffect(()=>{
     if(!activeWeather||!home.current)return;
-    const scene=mountHomeWeather(home.current,activeWeather);
+    const scene=mountHomeWeather(home.current,activeWeather,()=>weatherAudio.current?.playThunder());
     weatherScene.current=scene;
     return ()=>{scene?.dispose();weatherScene.current=undefined};
   },[activeWeather]);
@@ -154,8 +161,8 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
     transitionGuard.current=false;burnAudio.current?.dispose();burnAudio.current=null;setHalloweenTransition(null);
     requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.halloween-pumpkin-toggle')?.focus({preventScroll:true}));
   };
-  return <main ref={home} data-home-weather={activeWeather??undefined} data-home-weather-test={weatherTest||undefined} className={`welcome-page${halloween?' is-halloween':''}${halloween&&manualPlay?' is-playing-halloween':''}`}>
-    {!halloween&&<ProcessingBackground speed={3}/>}
+  return <main ref={home} data-home-weather={activeWeather??undefined} data-home-weather-test={weatherTest||undefined} className={`welcome-page${viceCity?' is-vice-city':''}${halloween?' is-halloween':''}${halloween&&manualPlay?' is-playing-halloween':''}`}>
+    {!halloween&&(viceCity?null:<ProcessingBackground speed={3}/>)}
     {activeWeather&&<canvas key={activeWeather} className="home-weather-sky" aria-hidden="true"/>}
     {halloweenTransition!==null&&<HalloweenTransition onStart={()=>burnAudio.current?.play()} onReveal={()=>burnAudio.current?.reveal()} onCovered={()=>{setHalloween(halloweenTransition);setManualPlay(false)}} onComplete={finishHalloweenTransition}/>}
     {halloween&&<Suspense fallback={<span className="halloween-loading" role="status">Waking the pumpkin mage...</span>}><HalloweenGame paused={updateOpen||halloweenTransition!==null} onManualChange={setManualPlay}/></Suspense>}
@@ -168,7 +175,7 @@ export default function Welcome({foxUnlocked}:{foxUnlocked:boolean;onFoxUnlock:(
     <section className="welcome-content" inert={homeLocked}>
       <header className="welcome-header welcome-header-compact">
         <div className="welcome-brand-stage">
-          <HomeLogo halloween={halloween} frameDecoration={weatherSurface}>{!halloween&&AVATAR_ENABLED&&foxUnlocked&&<GuardianFox mode="home"/>}</HomeLogo>
+          <HomeLogo halloween={halloween} viceCity={viceCity} frameDecoration={weatherSurface}>{!halloween&&AVATAR_ENABLED&&foxUnlocked&&<GuardianFox mode="home"/>}</HomeLogo>
         </div>
         <span>Iraq Data Analysis</span>
       </header>

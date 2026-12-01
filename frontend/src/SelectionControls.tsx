@@ -240,10 +240,20 @@ export function UnavailableSelections({values,selected,onChange,formatCaption=(v
   return <section className="filter-unavailable" aria-label="Unavailable selections">{unavailable.map(token=><button type="button" key={token} aria-label={`Remove unavailable ${formatCaption(filterValue(token))}`} onClick={()=>onChange(selected.filter(value=>value!==token))}><span>{formatCaption(filterValue(token))}<small>Unavailable</small></span><X/></button>)}</section>;
 }
 
-export function FilterValueList({field="",values,selected,onChange,onReset,formatCaption=(value:string)=>value}:{values:string[];selected:string[];onChange:(values:string[])=>void;onReset?:()=>void;formatCaption?:(value:string)=>string;field?:string}) {
+export function FilterValueList({field="",values,selected,onChange,onReset,formatCaption=(value:string)=>value,searchable=false}:{values:string[];selected:string[];onChange:(values:string[])=>void;onReset?:()=>void;formatCaption?:(value:string)=>string;field?:string;searchable?:boolean}) {
+  const [search,setSearch]=useState("");
   values=useMemo(()=>sortFilterValues(field,values),[field,values]);
   const checked=useMemo(()=>new Set(checkedFilterValues(selected,values)),[selected,values]);
-  return <><UnavailableSelections values={values} selected={selected} onChange={onChange} formatCaption={formatCaption}/>{!values.length&&<p className="filter-empty">No available options</p>}<FilterBulkActions values={values} selected={selected} onChange={onChange}/><div className="filter-group-actions"><button type="button" disabled={!onReset&&!selected.length} onClick={()=>onReset?onReset():onChange([])}>Reset</button></div><VirtualRows items={values} enabled={values.length>60} render={value=><FilterOption values={values} key={value} value={value} caption={formatCaption(value)} selected={selected} checked={checked.has(value)} onChange={onChange}/>}/></>;
+  const query=searchable?search.trim().toLocaleLowerCase():"";
+  const matching=query?values.filter(value=>formatCaption(value).toLocaleLowerCase().includes(query)):values;
+  return <>
+    {searchable&&<label className="app-select-menu-search"><Search aria-hidden="true"/><input aria-label={`Search values for ${field}`} placeholder="Search values" value={search} onChange={event=>setSearch(event.target.value)}/></label>}
+    <UnavailableSelections values={values} selected={selected} onChange={onChange} formatCaption={formatCaption}/>
+    {!matching.length&&<p className="filter-empty">{query?"No matching values":"No available options"}</p>}
+    <FilterBulkActions values={values} matching={matching} searching={Boolean(query)} selected={selected} onChange={onChange}/>
+    <div className="filter-group-actions"><button type="button" disabled={!onReset&&!selected.length} onClick={()=>onReset?onReset():onChange([])}>Reset</button></div>
+    <VirtualRows items={matching} enabled={matching.length>60} resetKey={query} render={value=><FilterOption values={values} key={value} value={value} caption={formatCaption(value)} selected={selected} checked={checked.has(value)} onChange={onChange}/>}/>
+  </>;
 }
 
 export function FilterSelectAllButton({values,matching=false,selected,onChange}:{values:string[];matching?:boolean;selected:string[];onChange:(values:string[])=>void}) {

@@ -11,10 +11,12 @@ import {
   getLegalIndicators,
   getLegalIndicatorsMonthly,
   getLegalIntelligence,
+  getLegalOverview,
   getLegalReview,
   getRepresentationCaseLoad,
 } from "./api";
 import {loadIssues} from "./sendIssuesApi";
+import {prepareDownloadQueue} from './legalDownloadsApi';
 import {hasLegalCore, isLegalPageAvailable} from './legalAvailability';
 import {legalPageRank} from './legalPageOrder';
 import type {LegalMetadata, LegalReview} from "./types";
@@ -57,10 +59,12 @@ export function taskManifest(metadata:LegalMetadata):PageLoadTask[] {
   const core=hasLegalCore(metadata);
   const has=(name:string)=>Boolean(metadata.availability[name]);
   const main=(id:string,page:string,available:PageLoadTask["available"],run:PageLoadTask["run"]):PageLoadTask=>({id,page,phase:"main",priority:"main-background",available,run});
+  const downloads=main('downloads:main','downloads',()=>true,(_signal,request)=>request(prepareDownloadQueue));
+  if (metadata.ready === false) return [downloads];
   const secondary=(id:string,page:string,tab:string,available:PageLoadTask["available"],run:PageLoadTask["run"]):PageLoadTask=>({id,page,tab,phase:"secondary",priority:"secondary-background",available,run});
   const analytics=(dataset:string,signal:AbortSignal,request:PageLoadRequest)=>request(()=>getLegalAnalyticsDashboard({dataset,filters:{},search:"",page:1,pageSize:100,sortColumn:"",sortDirection:"asc"},signal));
   const tasks:PageLoadTask[]=[
-    main("overview:main","overview",()=>core,async()=>metadata.overview),
+    main("overview:main","overview",()=>core,(signal,request)=>request(()=>getLegalOverview({projects:[],locations:[],months:[],filters:{}},signal))),
     main("hotline:main","hotline",()=>has("legalhotlines"),async(signal,request)=>Promise.all([
       request(()=>getLegalHotlineDashboard({},signal)),
       request(()=>getLegalExplorer("legalhotlines","",1,{},"","asc",100,signal)),
@@ -84,6 +88,7 @@ export function taskManifest(metadata:LegalMetadata):PageLoadTask[] {
       request(()=>getLegalCase("",{},{viewMode:"cards",page:1,pageSize:100,sortColumn:"",sortDirection:"asc",columns:[]},signal)),
       request(()=>getLegalCaseFilters(signal)),
     ])),
+    downloads,
     secondary("indicators:analysis","indicators","analysis",()=>core,async(signal,request)=>{
       const report=await request(()=>getLegalIndicators([],[],[],[],[],[],signal));
       const months=report.filterOptions.months.filter((month)=>month.startsWith("2026-")).sort((a,b)=>b.localeCompare(a));
@@ -142,7 +147,7 @@ export class LegalLoadScheduler {
 
   start(metadata:LegalMetadata,activePage:string){
     this.metadata=metadata;this.sourceTasks=null;this.activePage=activePage;
-    const revision=metadata.revision||"ready";
+    const revision=metadata.ready===false ? 'downloads-only' : metadata.revision||"ready";
     if(this.revision===revision&&this.tasks.size){this.promotePage(activePage);return}
     this.revision=revision;this.restart();
   }

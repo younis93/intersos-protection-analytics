@@ -1,8 +1,6 @@
-import {
-X
-} from "lucide-react";
+import { File, FileArchive } from 'lucide-react';
 import { useState } from "react";
-import { createPortal } from "react-dom";
+import { attachmentDisplayName, attachmentPreviewFormat, attachmentPreviewUrl, isAttachmentArchive, LegalAttachmentViewer } from "./LegalAttachmentViewer";
 import {
 legalAttachmentDownloadUrl
 } from "./api";
@@ -15,8 +13,10 @@ export function SecuredDocumentActions({ url }: { url: string }) {
     "idle" | "downloading" | "failed"
   >("idle");
   const [viewerOpen, setViewerOpen] = useState(false);
-  const pdf = /\.pdf(?:\?|$)/i.test(url);
-  const filename = decodeURIComponent(url.split("?")[0].split("/").pop() || "Secured document");
+  const previewUrl = attachmentPreviewUrl(url);
+  const format = previewUrl && attachmentPreviewFormat(previewUrl);
+  const archive = isAttachmentArchive(format);
+  const filename = previewUrl ? attachmentDisplayName(previewUrl) : "Secured document";
 
   const download = async () => {
     if (downloadState === "downloading") return;
@@ -49,17 +49,18 @@ export function SecuredDocumentActions({ url }: { url: string }) {
         <button
           className="attachment-preview-trigger"
           type="button"
+          disabled={!previewUrl}
           onClick={() => setViewerOpen(true)}
           aria-label={`Preview ${filename}`}
         >
-          {pdf ? (
-            <iframe src={url} title="PDF thumbnail" loading="lazy" />
-          ) : (
-            <img src={url} alt="Document thumbnail" loading="lazy" />
-          )}
+          {archive ? <FileArchive aria-hidden="true" /> : previewUrl && (format === "pdf" ? (
+            <iframe src={previewUrl.href} title="PDF thumbnail" loading="lazy" />
+          ) : format ? <File aria-hidden="true" /> : (
+            <img src={previewUrl.href} alt="Document thumbnail" loading="lazy" />
+          ))}
           <span>Preview</span>
         </button>
-        <button type="button" onClick={() => setViewerOpen(true)}>
+        <button type="button" disabled={!previewUrl} onClick={() => setViewerOpen(true)}>
           View
         </button>
         <button
@@ -80,29 +81,7 @@ export function SecuredDocumentActions({ url }: { url: string }) {
           )}
         </button>
       </span>
-      {viewerOpen &&
-        createPortal(
-          <div className="attachment-viewer-modal" role="dialog" aria-modal="true" aria-label={`Preview ${filename}`}>
-            <button className="case-modal-backdrop" aria-label="Close document preview" onClick={() => setViewerOpen(false)} />
-            <section className="attachment-viewer-panel">
-              <header>
-                <div>
-                  <span>SECURED DOCUMENT</span>
-                  <h2>{filename}</h2>
-                  <p>{pdf ? "PDF preview" : "Image preview"}</p>
-                </div>
-                <div className="attachment-viewer-actions">
-                  <a href={url} target="_blank" rel="noreferrer">Open in browser</a>
-                  <button className="icon" type="button" onClick={() => setViewerOpen(false)} aria-label="Close document preview"><X /></button>
-                </div>
-              </header>
-              <div className="attachment-viewer-content">
-                {pdf ? <iframe src={url} title={filename} /> : <img src={url} alt={filename} />}
-              </div>
-            </section>
-          </div>,
-          document.body,
-        )}
+      {viewerOpen && previewUrl && <LegalAttachmentViewer url={previewUrl} onClose={() => setViewerOpen(false)}/>}
     </>
   );
 }

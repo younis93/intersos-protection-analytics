@@ -6,6 +6,7 @@ import {AnimatedNavigationIcon} from './AnimatedNavigationIcon';
 import { deferredComponent } from './DeferredComponent';
 import { cancelImport,getImportProgress,useImportProgress,type LegalImportProgress } from './importProgress';
 import { legalPageRank } from './legalPageOrder';
+import {downloadQueueStartupStatus, prefetchDownloadQueue, subscribeDownloadQueueStartup} from './legalDownloadsApi';
 import { LegalSkeleton } from './LegalSkeleton';
 import NotificationToast from './NotificationToast';
 import ImportSourceGuide from './ImportSourceGuide';
@@ -22,6 +23,7 @@ ChartColumnIncreasing,
 CheckCircle2,
 ChevronDown,
 Database,
+Download,
 FolderInput,
 FileText,
 FolderOpen,
@@ -40,7 +42,7 @@ ShieldCheck,
 TableProperties,
 Users
 } from "lucide-react";
-import { startTransition,useCallback,useEffect,useRef,useState } from "react";
+import { startTransition,useCallback,useEffect,useRef,useState,useSyncExternalStore } from "react";
 import {flushSync} from 'react-dom';
 import {
 getLegalMetadata,
@@ -91,6 +93,7 @@ export const nav: [LegalPage, any][] = [
   ["studio", ChartColumnIncreasing],
   ["explorer", TableProperties],
   ["cases", Search],
+  ["downloads", Download],
 ];
 
 export const latestLegalFiles = (files: File[]) => {
@@ -149,6 +152,8 @@ export function NavLoadStatus({label,status}:{label:string;status:LoadStatus}) {
 
 export function LegalPageNavigation({items,page,onNavigate,loadStatuses,sendIssuesStatus}:{items:typeof nav;page:LegalPage;onNavigate:(page:LegalPage)=>void;loadStatuses:Record<string,LoadStatus>;sendIssuesStatus:LoadStatus|'idle'}){
   const [selectedPage,setSelectedPage]=useState(page);
+  const queueStartupStatus = useSyncExternalStore(subscribeDownloadQueueStartup, downloadQueueStartupStatus);
+  const downloadsStatus = queueStartupStatus === 'idle' ? loadStatuses.downloads ?? 'idle' : queueStartupStatus;
   const navigationFrame=useRef<number|null>(null);
   useEffect(()=>()=>{if(navigationFrame.current!==null)cancelAnimationFrame(navigationFrame.current)},[]);
   useEffect(()=>setSelectedPage(page),[page]);
@@ -157,15 +162,15 @@ export function LegalPageNavigation({items,page,onNavigate,loadStatuses,sendIssu
     flushSync(()=>setSelectedPage(id));
     if(navigationFrame.current!==null)cancelAnimationFrame(navigationFrame.current);
     navigationFrame.current=requestAnimationFrame(()=>{
-      navigationFrame.current=requestAnimationFrame(()=>{
-        navigationFrame.current=null;
-        startTransition(()=>onNavigate(id));
-      });
+      navigationFrame.current=null;
+      startTransition(()=>onNavigate(id));
     });
   }}>
     <AnimatedNavigationIcon page={id} Icon={Icon} active={selectedPage===id}/>
     <span>{labels[id]}</span>
-    {id==="send-issues"&&sendIssuesStatus!=="idle"?<NavLoadStatus label={labels[id]} status={sendIssuesStatus}/>:loadStatuses[id]&&<NavLoadStatus label={labels[id]} status={loadStatuses[id]}/>}
+    {id==='downloads' ? <NavLoadStatus label={labels[id]} status={downloadsStatus}/>
+      : id==='send-issues' && sendIssuesStatus!=='idle' ? <NavLoadStatus label={labels[id]} status={sendIssuesStatus}/>
+      : loadStatuses[id] && <NavLoadStatus label={labels[id]} status={loadStatuses[id]}/>}
   </button>)}</nav>;
 }
 
@@ -218,10 +223,11 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
   const restoringData=Boolean(!metadata?.ready&&(metadataLoading||metadata?.loading));
   const importProgress=useImportProgress(uploading||restoringData,uploading?importOperationId:entryOperationId);
   const [processingResult,setProcessingResult]=useState<LegalImportProgress|null>(null);
+  const [processingDismissed,setProcessingDismissed]=useState(false);
   const [cancelPending,setCancelPending]=useState(false),[cancelError,setCancelError]=useState('');
   const uploadController=useRef<AbortController|null>(null);
   const cancellation=useRef<LegalImportProgress|null>(null);
-  const beginImportProgress=()=>{const id=crypto.randomUUID();setImportOperationId(id);setProcessingResult(null);setCancelPending(false);setCancelError('');cancellation.current=null;return id;};
+  const beginImportProgress=()=>{const id=crypto.randomUUID();setImportOperationId(id);setProcessingResult(null);setProcessingDismissed(false);setCancelPending(false);setCancelError('');cancellation.current=null;return id;};
   const importFailure=(reason:any)=>{
     if(cancellation.current||reason?.name==='AbortError'||String(reason?.message||reason).includes('Import cancelled'))return;
     setProcessingResult({operationId:importOperationId,state:'error',stage:'',dataset:'',completedWork:0,totalWork:0,percent:null,error:reason?.message||String(reason)||'Unable to import data.'});
@@ -235,7 +241,6 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
       }
       if(status.state==='cancelled'||status.state==='idle')setProcessingResult({...status,state:'cancelled'});
     }
-    await new Promise(resolve=>window.setTimeout(resolve,300));
     setUploading(false);setUploadProgress(0);setCancelPending(false);uploadController.current=null;
   };
   const cancelProcessing=async()=>{
@@ -343,6 +348,7 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
     return()=>{root.removeEventListener("click",copyCell);if(copiedTimer.current!==null)window.clearTimeout(copiedTimer.current)};
   },[]);
   const setPage = (next: LegalPage) => {
+    if (next === 'downloads') prefetchDownloadQueue();
     legalLoadScheduler.promotePage(next);
     setPageState(next);
     window.location.hash = `/legal/${next}`;
@@ -386,6 +392,7 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
   useEffect(() => {
     const sync = () => {
       const route = legalRouteFromUrl();
+      if (route.page === 'downloads') prefetchDownloadQueue();
       startTransition(()=>setPageState(route.page));
       if (route.caseId) setCaseQuery(route.caseId);
     };
@@ -498,9 +505,9 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
     finally { await finishImport(); }
   };
   const coreAvailable=Boolean(metadata&&hasLegalCore(metadata));
-  const availableNav = nav.filter(([id]) => Boolean(metadata&&isLegalPageAvailable(metadata,id)));
-  useEffect(()=>{if(metadata?.ready)legalLoadScheduler.start(metadata,page)},[metadata?.ready,metadata?.revision]);
-  useEffect(()=>{if(metadata?.ready)legalLoadScheduler.promotePage(page)},[metadata?.ready,page]);
+  const availableNav = nav.filter(([id]) => id === 'downloads' || Boolean(metadata&&isLegalPageAvailable(metadata,id)));
+  useEffect(()=>{if(metadata)legalLoadScheduler.start(metadata,page)},[metadata?.ready,metadata?.revision]);
+  useEffect(()=>{if(metadata)legalLoadScheduler.promotePage(page)},[metadata?.ready,page]);
   useEffect(()=>{
     if(!metadata?.ready)return;
     if(page!==requestedPage)setPage(page);
@@ -559,14 +566,14 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
           </div>
         </header>
         {/* A new source must discard every page's local results, filters and selections. */}
-        <section key={metadata?.revision || "unloaded"} className="content legal-content">
+        <section key={page === 'downloads' ? 'downloads' : metadata?.revision || "unloaded"} className="content legal-content">
           {error && (
             <div className="error glass">
               {error}
               <button onClick={() => setError("")}>Dismiss</button>
             </div>
           )}
-          {!metadata?.ready ? (
+          {page === 'downloads' ? <LegalDownloads workspaceRevision={metadata?.revision} metadata={metadata ?? undefined}/> : !metadata?.ready ? (
             <section className="glass legal-import-source" aria-labelledby="import-data-source-title">
               <header>
                 <span className="legal-import-source-icon"><Database/></span>
@@ -627,7 +634,7 @@ export default function LegalPlatform({onStartupReady,checkSavedSource=false}:{o
           ) : <IndicatorReporting revision={dataRevision} onOpenCase={coreAvailable?openReviewCase:undefined} caseReviewOpen={Boolean(reviewCaseId)}/>}
         </section>
       </main>
-      {(uploading||restoringData||cancelPending||processingResult)&&<ProcessingRecords key={importOperationId||"startup"} progress={processingResult||importProgress} uploadPercent={uploading&&uploadPhase==="uploading"?uploadProgress:undefined} restoring={!uploading} onCancel={cancelProcessing} onDismiss={()=>setProcessingResult(null)} cancelPending={cancelPending} cancelError={cancelError}/>}
+      {!processingDismissed&&(uploading||restoringData||cancelPending||processingResult)&&<ProcessingRecords key={importOperationId||"startup"} progress={processingResult||importProgress} uploadPercent={uploading&&uploadPhase==="uploading"?uploadProgress:undefined} restoring={!uploading} onCancel={cancelProcessing} onDismiss={()=>setProcessingDismissed(true)} cancelPending={cancelPending} cancelError={cancelError}/>}
       {reviewCaseId && metadata?.ready && coreAvailable && <CaseReviewModal key={metadata.revision} caseId={reviewCaseId} metadata={metadata} onClose={() => setReviewCaseId("")} />}
       {projectTransfer.view}<NotificationToast message={copiedValue} label="Copied"/>
       <AppUpdateDialog {...update}/>
@@ -649,10 +656,15 @@ const LawyerOverview=deferredComponent(async ()=>({default:(await import('./Lega
 const IndicatorReporting=deferredComponent(async ()=>({default:(await import('./LegalIndicatorsPage')).IndicatorReporting}),<LegalSkeleton variant="indicator"/>);
 const CaseReviewModal=deferredComponent(async ()=>({default:(await import('./LegalCaseModal')).CaseReviewModal}),<LegalSkeleton variant="table"/>);
 const SendIssues=deferredComponent(()=>import('./SendIssues'),<LegalSkeleton variant="review"/>);
+const LegalDownloads=deferredComponent(()=>import('./LegalDownloadsPage'),<LegalSkeleton variant="table"/>);
 
 function preloadLegalPage(page:LegalPage){
-  const modules={overview:Overview,hotline:HotlineDashboard,legalhotlines:ReviewPage,beneficiaries:ReviewPage,assessments:ReviewPage,legalservices:ReviewPage,awareness:ReviewPage,deportation:LegalDeportationDashboard,studio:LegalAnalyticsStudio,detention:DetentionCases,explorer:Explorer,cases:Cases,'lawyer-intelligence':LawyerOverview,'send-issues':SendIssues,indicators:IndicatorReporting};
+  const modules={overview:Overview,hotline:HotlineDashboard,legalhotlines:ReviewPage,beneficiaries:ReviewPage,assessments:ReviewPage,legalservices:ReviewPage,awareness:ReviewPage,deportation:LegalDeportationDashboard,studio:LegalAnalyticsStudio,detention:DetentionCases,explorer:Explorer,cases:Cases,'lawyer-intelligence':LawyerOverview,'send-issues':SendIssues,indicators:IndicatorReporting,downloads:LegalDownloads};
   void modules[page].preload();
 }
-if(typeof window!=='undefined'&&window.location.hash.startsWith('#/legal'))preloadLegalPage(legalPageFromUrl());
+if(typeof window!=='undefined'&&window.location.hash.startsWith('#/legal')){
+  const page=legalPageFromUrl();
+  if(page==='downloads')prefetchDownloadQueue();
+  preloadLegalPage(page);
+}
 import './workspace.css';

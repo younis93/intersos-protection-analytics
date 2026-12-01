@@ -330,7 +330,7 @@ def _chart_labels(report, chart, result, metrics, project, settings, totals=None
     kind = result.get('_excelChartKind', result['chart']); horizontal = kind == 'bar'
     stacked = appearance.get('bars') == 'stack' and bool(result['breakdowns'])
     supports_placement = kind in {'bar', 'column', 'histogram'}
-    force_inside = supports_placement and appearance.get('labelPosition') == 'inside'
+    force_inside = supports_placement and appearance.get('labelPosition') in ('inside', 'center')
     force_outside = supports_placement and not force_inside and not stacked
     try: width, height = float(chart.PlotArea.InsideWidth), float(chart.PlotArea.InsideHeight)
     except Exception: width, height = 500, 300
@@ -395,7 +395,7 @@ def _chart_labels(report, chart, result, metrics, project, settings, totals=None
             position = (3 if stacked or not small else 2) if kind in {'bar', 'column'} else 0 if kind == 'line' else 2
             size = None
             if force_inside:
-                position = 3
+                position = -4108 if appearance.get('labelPosition') == 'center' else 3
                 size = font
                 extent = width if horizontal else height
                 minimum_font = min(8, font)

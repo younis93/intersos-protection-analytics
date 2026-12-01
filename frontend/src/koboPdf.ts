@@ -26,7 +26,7 @@ export function buildKoboPdf(name:string,snapshot:KoboAnalysis,signal:AbortSigna
     await new Promise(resolve=>setTimeout(resolve,0));rendering.signal.throwIfAborted();
     const {koboChartImage}=await import('./KoboChart');rendering.signal.throwIfAborted();
     const index=chartIndex.get(id),result=index===undefined?undefined:charts[index];if(!result)throw new Error('Question missing from export snapshot.');
-    return koboChartImage(result,snapshot.settings.language,'png',rendering.signal);
+    return koboChartImage(result,snapshot.settings.language,'png',rendering.signal,undefined,false);
    })();images.set(id,image);return image;
   };
   const cleanup=()=>{signal.removeEventListener('abort',abort);rendering.abort();images.clear();worker.terminate()};

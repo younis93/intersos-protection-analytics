@@ -1,3 +1,4 @@
+import {projectKoboChartAxes} from './chartAxisSwitch';
 import type {KoboResult} from './koboTypes';
 import {fixedChartWidth,resolveAppearance} from './koboAppearance';
 import {chartPercent,percentageDecimals,type PercentageValue} from './koboPercentages';
@@ -71,7 +72,7 @@ export function koboScreenChartPage(result:KoboResult,rows:KoboResult['rows'],re
 
 /** Bound printed panels so labels stay legible after proportional page placement. */
 export function koboPdfChartPanels(result:KoboResult){
- result=projectKoboChart(result);
+ result=projectKoboChartAxes(result);
  if(result.pivotHasHiddenColumns&&!result.breakdowns.length)return [];
  if(result.chart==='line'&&result.trend)return [result as KoboChartPanel];
  const rows=koboScreenChartRows(result),chart=isDenseKoboChart(result)?'bar':readableKoboChartType(result);

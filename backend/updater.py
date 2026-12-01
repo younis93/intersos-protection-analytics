@@ -5,6 +5,7 @@ import http.client
 import json
 import logging
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -28,6 +29,25 @@ ENABLED = "/" in REPOSITORY and not REPOSITORY.startswith("YOUR_")
 _lock = threading.Lock()
 _state: dict[str, Any] = {"phase": "idle", "progress": 0, "error": None, "downloadedBytes": 0, "totalBytes": 0}
 _available: dict[str, Any] | None = None
+
+_standalone = False
+_temp_prefix = "intersos-update-"
+_prepare_restart = None
+_restart_failed = None
+
+
+def configure_download_attachment(version, repository, prepare_restart, restart_failed):
+    global APP_VERSION, REPOSITORY, ENABLED, _standalone, _temp_prefix, _prepare_restart, _restart_failed
+    APP_VERSION, REPOSITORY = version, repository
+    ENABLED = bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repository)) and bool(getattr(sys, "frozen", False))
+    _standalone = True
+    _temp_prefix = "download-attachment-update-"
+    _prepare_restart, _restart_failed = prepare_restart, restart_failed
+
+
+def _installer_name(version):
+    return f"Download-Attachment-Setup-{version}.exe" if _standalone else "INTERSOS-Legal-Platform-Setup.exe"
+
 
 UPDATE_RUNNER = r'''param(
     [Parameter(Mandatory=$true)][int]$ApplicationProcessId,
@@ -148,6 +168,7 @@ def check() -> dict[str, Any]:
     base = {"enabled": ENABLED, "currentVersion": APP_VERSION, "available": False}
     if not ENABLED:
         return {**base, "message": "Update repository is not configured."}
+    _available = None
     try:
         manifest = _json(f"https://github.com/{REPOSITORY}/releases/latest/download/update.json")
         required = {"version", "installerUrl", "sha256", "publishedAt", "sizeBytes"}
@@ -162,8 +183,15 @@ def check() -> dict[str, Any]:
             or size_bytes <= 0
         ):
             raise ValueError("Invalid update manifest")
+        if _standalone:
+            version = manifest["version"]
+            base_url = f"https://github.com/{REPOSITORY}/releases/download/v{version}/"
+            if not re.fullmatch(r"\d+\.\d+\.\d+", version) or manifest["installerUrl"] != base_url + _installer_name(version):
+                raise ValueError("Invalid Download Attachment release")
         available = _version(manifest["version"]) > _version(APP_VERSION)
     except urllib.error.HTTPError as exc:
+        if _standalone and exc.code == 404:
+            return {**base, "checkFailed": True, "message": "The Download Attachment update feed is not published yet."}
         logger.warning("Update manifest request failed: HTTP %s", exc.code)
         return {**base, "checkFailed": True, "message": "GitHub could not provide release information. Try again in a few minutes."}
     except (OSError, http.client.HTTPException) as exc:
@@ -213,7 +241,7 @@ def _installer_command(target: Path, install_directory: Path | None = None, log_
 
 def _write_update_runner(target: Path) -> Path:
     runner = target.with_name("run-update.ps1")
-    runner.write_text(UPDATE_RUNNER, encoding="utf-8-sig")
+    runner.write_text(UPDATE_RUNNER.replace("Iraq Data Analysis", "Download Attachment") if _standalone else UPDATE_RUNNER, encoding="utf-8-sig")
     return runner
 
 
@@ -274,7 +302,7 @@ def _start_update_runner(command: list[str], target: Path) -> subprocess.Popen:
 
 def _cleanup_stale_downloads() -> None:
     cutoff = time.time() - 24 * 60 * 60
-    for directory in Path(tempfile.gettempdir()).glob("intersos-update-*"):
+    for directory in Path(tempfile.gettempdir()).glob(_temp_prefix + "*"):
         try:
             if directory.is_dir() and directory.stat().st_mtime < cutoff:
                 shutil.rmtree(directory)
@@ -299,12 +327,13 @@ def _has_expected_signature(output: str) -> bool:
 
 
 def _download_and_install(manifest: dict[str, Any]) -> None:
+    prepared = False
     try:
         _cleanup_stale_downloads()
         url = str(manifest["installerUrl"])
         if not _trusted_installer_url(url):
             raise ValueError("Untrusted installer URL")
-        target = Path(tempfile.mkdtemp(prefix="intersos-update-")) / "INTERSOS-Legal-Platform-Setup.exe"
+        target = Path(tempfile.mkdtemp(prefix=_temp_prefix)) / _installer_name(manifest["version"])
         request = urllib.request.Request(url, headers={"User-Agent": "INTERSOS-Legal-Platform"})
         total = int(manifest["sizeBytes"])
         _set(phase="downloading", progress=1, error=None, downloadedBytes=0, totalBytes=total)
@@ -334,6 +363,9 @@ def _download_and_install(manifest: dict[str, Any]) -> None:
             if not _has_expected_signature(signature.stdout):
                 target.unlink(missing_ok=True)
                 raise ValueError("The update installer is not signed by the expected INTERSOS certificate")
+        if _prepare_restart is not None:
+            _prepare_restart()
+            prepared = True
         _set(phase="installing", progress=98)
         if os.name == "nt" and getattr(sys, "frozen", False):
             command = _relaunch_command(target, Path(sys.executable), str(manifest["version"]), os.getpid())
@@ -345,6 +377,8 @@ def _download_and_install(manifest: dict[str, Any]) -> None:
             time.sleep(3)
             os._exit(0)
     except Exception as exc:
+        if prepared and _restart_failed is not None:
+            _restart_failed()
         _set(phase="error", error=str(exc))
 
 

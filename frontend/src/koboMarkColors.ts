@@ -12,7 +12,13 @@ export function markTargetFromPoint(result:KoboResult,customdata:unknown):KoboMa
  if(typeof data[4]==='string'&&!result.breakdowns.some(column=>column.id===data[4]))return null;
  return {answer:data[3],...(typeof data[4]==='string'?{breakdown:data[4]}:{})};
 }
-export const markColorKey=(result:KoboResult,target:KoboMarkTarget)=>JSON.stringify([(result.breakdownFields||[]).map(field=>field.id),target.breakdown??null,target.answer]);
+export function sourceMarkTarget(result:KoboResult,target:KoboMarkTarget):KoboMarkTarget{
+ return result.chartAxesSwitched&&target.breakdown!==undefined?{answer:target.breakdown,breakdown:target.answer}:target;
+}
+export const markColorKey=(result:KoboResult,target:KoboMarkTarget)=>{
+ const source=sourceMarkTarget(result,target);
+ return JSON.stringify([(result.breakdownFields||[]).map(field=>field.id),source.breakdown??null,source.answer]);
+};
 export const usesPointColor=(result:KoboResult)=>result.breakdowns.length>0||result.chart==='line';
 export const supportsAllBarsColor=(chart:KoboResult['chart'])=>chart==='bar'||chart==='column'||chart==='histogram';
 export const activeAllBarsColor=(result:KoboChartPanel)=>!result.answerStack&&!result.stackedAnswers&&supportsAllBarsColor(result.sourceChart??result.chart)?result.allBarsColor:null;

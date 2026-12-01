@@ -8,3 +8,8 @@ pyarrow==21.0.0
 pywebview==6.2.1
 pywin32==311; sys_platform == 'win32'
 cryptography==50.0.2
+pypdf==7.1.1
+msoffcrypto-tool==6.1.0
+olefile==0.47
+Pillow==12.3.0
+pillow-heif==1.8.1

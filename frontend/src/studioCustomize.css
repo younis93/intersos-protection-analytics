@@ -1,0 +1,45 @@
+/* Scope the shared Kobo editor styles to the modal in Legal Studio. */
+.builder-customize-scope.kobo-shell { display: contents; }
+.builder-chart-dialog {
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: 0 30px 100px #0004;
+}
+.builder-chart-dialog::backdrop { background: #172b3a88; backdrop-filter: blur(6px); }
+.builder-chart-dialog > header { display: flex; justify-content: space-between; align-items: flex-start; }
+.builder-chart-dialog :is(button, input):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.builder-chart-dialog .kobo-setting-group > .app-select { min-width: 0; width: 100%; margin: 0; }
+.builder-chart-dialog .kobo-customize-preview { overflow-anchor: none; }
+.builder-chart-dialog .kobo-customize-preview-chart { max-height: none; }
+.builder-chart-dialog .kobo-preview-heading { align-items: center; flex-direction: row; }
+.builder-chart-dialog .builder-preview-label { background: none; border: 0; padding: 0; color: var(--blue); }
+.builder-chart-dialog .kobo-empty { display: grid; place-items: center; color: var(--muted); }
+.builder-color-pair > .kobo-color-row { padding: 6px 0; border: 0; }
+.builder-color-pair + .builder-color-pair { border-top: 1px solid var(--line); }
+
+.builder-plot-scroll { overflow-x: auto; min-width: 0; }
+.builder-plot { min-width: 0; }
+.studio-canvas:has(.builder-plot) { min-height: 0; }
+.studio-canvas .builder-customize-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 44px; padding: 10px 15px; font-size: 13px; font-weight: 700; white-space: nowrap;
+}
+.studio-canvas button.primary.builder-customize-button:not(:disabled):is(:hover, :focus-visible) {
+  color: #fff;
+  background: color-mix(in srgb, var(--blue) 82%, #000);
+}
+.studio-canvas .builder-customize-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.builder-chart-notice { color: var(--muted); margin: 10px 0 0; }
+@media (max-width: 480px) {
+  .builder-chart-dialog footer.kobo-dialog-actions > .kobo-dialog-action-buttons { flex-wrap: wrap; }
+  .builder-chart-dialog .kobo-dialog-action-buttons > button { padding-inline: 10px; }
+}
+
+.studio-export-scope.kobo-shell { display: contents; }
+.studio-export-scope .studio-export-menu > .app-select-trigger.primary {
+  min-height: 44px; color: #fff; background: var(--blue); border-color: transparent;
+}
+.studio-export-scope .studio-export-menu > .app-select-trigger.primary:not(:disabled):is(:hover,:focus-visible) {
+  color: #fff; background: color-mix(in srgb,var(--blue) 82%,#000);
+}
+.studio-export-status { color: var(--muted); font-size: 11px; }

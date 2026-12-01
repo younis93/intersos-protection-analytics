@@ -1,3 +1,5 @@
+import {koboChartTable} from './chartTableModel';
+import {projectKoboChartAxes} from './chartAxisSwitch';
 import {questionFilterNote} from './koboQuestionFilterState';
 import {pivotColumnTotal,pivotGrandTotal,pivotBottomPercent,additiveMeasure} from './koboPivotValues';
 import {measured,measureNumber} from './koboMeasures';
@@ -118,6 +120,69 @@ export async function createKoboPdfDocument(name:string,snapshot:KoboAnalysis,lo
   if(stats.length)paragraph(stats.join('   |   '),9,false,muted);
   const chartPanels=(sourceResult.denominator||sourceResult.answerStack)&&sourceResult.reportAttachment?.view!=='pivot'?koboPdfChartPanels(sourceResult):[];
   if(!result.rows.length&&!chartPanels.length){paragraph(rtl?'لا توجد إجابات ضمن عوامل التصفية الحالية.':'No answered responses under the current filters.',10,false,muted);continue}
+  function questionNotes(){
+   if(!sourceResult.reportAttachment){
+    if(questionFilterNote(sourceResult.filterMode)){paragraph(questionFilterNote(sourceResult.filterMode),10,true);for(const note of sourceResult.filterSummary||[])paragraph(note,9,false,muted)}
+    paragraph(sourceResult.percentageBasis,9,false,muted);
+    const answerFilter=sourceResult.answerFilterSummary;
+    if(answerFilter){
+     const number=new Intl.NumberFormat(rtl?'ar':'en');
+     const matched=number.format(answerFilter.count),base=number.format(answerFilter.denominator);
+     paragraph(rtl?`${matched} من أصل ${base} استجابة مؤهلة طابقت الإجابات المحددة`:
+      `${matched} of ${base} eligible responses matched the selected answers.`,10,true);
+     for(const selection of answerFilter.selections)paragraph(`${selection.question}: ${selection.exclude?(rtl?'باستثناء ':'excluding '):''}${selection.answers.join(rtl?'، ':', ')}`,9,false,muted);
+    }
+   }
+   if(isMeasure)paragraph(`${sourceResult.measure!.label} · ${sourceResult.measure!.unit}${sourceResult.measure!.parentValuesRepeated?' · Parent values are repeated once per matching repeat entry.':''}`,10,true);
+  }
+  const attachedTable=sourceResult.reportAttachment?.view==='pivot'?null:koboChartTable(projectKoboChartAxes(sourceResult),rtl?'ar':'en');
+  if(attachedTable){
+   for(const [index,chart] of chartPanels.entries()){
+    if(index||bottom-y<180)questionPage(true);
+    const image=await imageFor(chart),properties=pdf.getImageProperties(image);
+    const placement=fitKoboPdfImage(properties.width,properties.height,available,Math.min(bottom-y,height*.65));
+    pdf.addImage(image,'PNG',margin+placement.x,y,placement.width,placement.height,undefined,'FAST');
+    y+=placement.height+12;
+   }
+   questionNotes();
+   const size=attachedTable.compact?8:9,padding=attachedTable.compact?4:7,leading=size+4;
+   const values=[...attachedTable.rows,...(attachedTable.totals?[attachedTable.totals]:[])];
+   for(let start=1;start<attachedTable.headers.length;start+=5){
+    if(start>1||y+65>bottom)questionPage(true);
+    paragraph(rtl?'جدول البيانات':'Data table',12,true,navy);
+    const end=Math.min(start+5,attachedTable.headers.length),take=(row:string[])=>[row[0],...row.slice(start,end)];
+    const headings=take(attachedTable.headers).map((label,index)=>attachedTable.hiddenValueLabel&&index===1?'':label);
+    const first=available*.35,other=(available-first)/(headings.length-1);
+    const widths=headings.map((_,index)=>index?other:first);
+    const lines=(row:string[],bold:boolean)=>row.map((cell,i)=>cappedLines(cell,widths[i]-padding*2,size,bold,5));
+    const header=lines(headings,true);
+    const rowHeight=(row:string[][])=>Math.max(...row.map(cells=>cells.length))*leading+padding*2;
+    const drawRow=(row:string[][],fill:string,bold:boolean,head=false)=>{
+     const h=rowHeight(row);
+     let x=rtl?width-margin:margin;
+     row.forEach((cells,i)=>{
+      if(rtl)x-=widths[i];
+      pdf.setFillColor(fill);pdf.setDrawColor(line);pdf.rect(x,y,widths[i],h,'FD');
+      const right=rtl||i>0;
+      cells.forEach((cell,j)=>draw(cell,right?x+widths[i]-padding:x+padding,y+padding+size+j*leading,size,bold,right,head?'#ffffff':'#243746'));
+      if(!rtl)x+=widths[i];
+     });
+     y+=h;
+    };
+    if(y+rowHeight(header)+26>bottom)questionPage(true);
+    drawRow(header,navy,true,true);
+    values.forEach((value,index)=>{
+     const isTotal=Boolean(attachedTable.totals&&index===values.length-1);
+     const row=lines(take(value),isTotal);
+     if(y+rowHeight(row)>bottom){questionPage(true);drawRow(header,navy,true,true)}
+     drawRow(row,isTotal?'#e4eef5':index%2?'#f4f7fa':'#ffffff',isTotal);
+    });
+   }
+   if(attachedTable.shown<attachedTable.total)paragraph(rtl
+    ?'عرض '+attachedTable.shown+' من '+attachedTable.total+' صفًا'
+    :'Showing '+attachedTable.shown+' of '+attachedTable.total+' rows',9,false,muted);
+   continue;
+  }
   if(sourceResult.reportAttachment?.view==='chart'){
    for(const [index,chart] of chartPanels.entries()){
     if(index||bottom-y<180)questionPage(true);
@@ -141,19 +206,7 @@ export async function createKoboPdfDocument(name:string,snapshot:KoboAnalysis,lo
    questionPage(true);
   }
   const breakdownDisplay=isMeasure&&!additiveMeasure(sourceResult)?'count':snapshot.settings.questions[result.id]?.breakdownDisplay||'both';
-  if(!sourceResult.reportAttachment){
-   if(questionFilterNote(sourceResult.filterMode)){paragraph(questionFilterNote(sourceResult.filterMode),10,true);for(const note of sourceResult.filterSummary||[])paragraph(note,9,false,muted)}
-   paragraph(sourceResult.percentageBasis,9,false,muted);
-   const answerFilter=sourceResult.answerFilterSummary;
-   if(answerFilter){
-    const number=new Intl.NumberFormat(rtl?'ar':'en');
-    const matched=number.format(answerFilter.count),base=number.format(answerFilter.denominator);
-    paragraph(rtl?`${matched} من أصل ${base} استجابة مؤهلة طابقت الإجابات المحددة`:
-     `${matched} of ${base} eligible responses matched the selected answers.`,10,true);
-    for(const selection of answerFilter.selections)paragraph(`${selection.question}: ${selection.exclude?(rtl?'باستثناء ':'excluding '):''}${selection.answers.join(rtl?'، ':', ')}`,9,false,muted);
-   }
-  }
-  if(isMeasure)paragraph(`${sourceResult.measure!.label} · ${sourceResult.measure!.unit}${sourceResult.measure!.parentValuesRepeated?' · Parent values are repeated once per matching repeat entry.':''}`,10,true);
+  questionNotes();
   const metrics=breakdownDisplay==='both'?['count','percent']:[breakdownDisplay];
   const breakdownMetric=isMeasure?sourceResult.measure!.label+(additiveMeasure(sourceResult)&&breakdownDisplay!=='count'?' / %':''):breakdownDisplay==='count'?'#':breakdownDisplay==='percent'?'%':'# / %';
   const totalsPolicy=koboPivotTotals(result);

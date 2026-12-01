@@ -6,6 +6,7 @@ export const hasLegalCore = (metadata: LegalMetadata) =>
 export function isLegalPageAvailable(metadata: LegalMetadata, page: string): boolean {
   const has = (dataset: string) => Boolean(metadata.availability[dataset]);
   switch (page) {
+    case 'downloads': return true;
     case 'awareness': return has('awareness');
     case 'deportation': return has('deportationrecords');
     case 'hotline':

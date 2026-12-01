@@ -52,11 +52,9 @@ it('shows value-based choices for calculated sums',()=>{
 
 it('renders binary appearance settings as native radios and retains larger dropdowns',()=>{
  const html=renderToStaticMarkup(<KoboAppearanceControls value={{bars:'stack',valueAxis:'hide',horizontalAxisLine:'show',verticalAxisLine:'hide',labels:'percent'}} onChange={()=>{}} chart="bar" breakdowns showTitle={false}/>);
- expect(html.match(/type="radio"/g)).toHaveLength(16);
- const placement=html.match(/<fieldset[^>]*><legend>Value label position<\/legend>[\s\S]*?<\/fieldset>/)?.[0];
- expect(placement?.match(/type="radio"/g)).toHaveLength(2);
- expect(placement).toMatch(/<input(?=[^>]*value="outside")(?=[^>]*checked="")[^>]*>/);
- expect(placement).toContain('value="inside"');
+ expect(html.match(/type="radio"/g)).toHaveLength(14);
+ expect(html).toContain('aria-label="Value label position"');
+ expect(html).toContain('Outside end');
  expect(html).toContain('<legend>0% labels</legend>');
  const scale=html.match(/<fieldset[^>]*><legend>Value axis scale<\/legend>[\s\S]*?<\/fieldset>/)?.[0];
  const horizontal=html.match(/<fieldset[^>]*><legend>Horizontal axis line<\/legend>[\s\S]*?<\/fieldset>/)?.[0];
@@ -73,7 +71,7 @@ it('shows unselected radios for mixed bulk values instead of adding a third opti
  const html=renderToStaticMarkup(<KoboAppearanceControls onChange={()=>{}} chart="pie" breakdowns={false} bulk
   targets={[{chart:'bar',breakdowns:true,appearance:{labels:'percent'}},{chart:'pie',breakdowns:false}]}
   mixedKeys={['bars','valueAxis','horizontalAxisLine','verticalAxisLine','zeroPercentLabels','labelPosition','grid']}/>);
- expect(html.match(/type="radio"/g)).toHaveLength(16);
+ expect(html.match(/type="radio"/g)).toHaveLength(14);
  expect(html.match(/checked=""/g)).toHaveLength(1);expect(html).toContain('Mixed values - choose an option to apply');
 });
 

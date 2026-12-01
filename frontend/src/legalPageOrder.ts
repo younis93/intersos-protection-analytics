@@ -2,7 +2,7 @@
 export const legalPageOrder=[
   'overview','hotline','legalhotlines','indicators','beneficiaries',
   'assessments','legalservices','awareness','send-issues','detention',
-  'deportation','lawyer-intelligence','studio','explorer','cases',
+  'deportation','lawyer-intelligence','studio','explorer','cases','downloads',
 ] as const;
 
 export function legalPageRank(page:string){

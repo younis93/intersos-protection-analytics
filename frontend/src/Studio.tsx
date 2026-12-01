@@ -12,6 +12,9 @@ import {ExportButtons} from './ChartComponents';
 import {formatNumber, formatPercent} from './formatting';
 import {transformStudioResult,type StudioView} from './studioChart';
 import {formatYearMonthFilterValue} from './dateFormat';
+import StudioExport from './StudioExport';
+import StudioCustomize,{BuilderPlot} from './StudioCustomize';
+import {buildBuilderChart,builderChartTypes,chartUnavailable,defaultBuilderChart,selectBuilderType} from './builderChart';
 import type {Filters,Measure,Metadata,StudioChartOptions,StudioLabelMode,StudioOrientation,StudioResult,StudioSort,StudioTopN,StudioValueMode,Theme} from './types';
 
 type ChartType='bar'|'stacked'|'line'|'donut'|'heatmap'|'table';
@@ -21,12 +24,15 @@ const defaultText=['#ffffff','#ffffff','#172334','#ffffff','#ffffff','#ffffff','
 const defaultOptions:StudioChartOptions={sort:'value-desc',topN:'all',valueMode:'count',labelMode:'auto',orientation:'horizontal'};
 const filterValueLabel=formatYearMonthFilterValue;
 
-export default function Studio({metadata,theme,sourceOptions,studioLoader,excludeFields}:{metadata:Metadata;theme:Theme;sourceOptions?:[string,string][];studioLoader?:typeof getStudio;excludeFields?:(field:string)=>boolean}){
+export default function Studio({metadata,theme,sourceOptions,studioLoader,excludeFields,customizeCharts=false}:{metadata:Metadata;theme:Theme;sourceOptions?:[string,string][];studioLoader?:typeof getStudio;excludeFields?:(field:string)=>boolean;customizeCharts?:boolean}){
   const sources=sourceOptions||[['assessment','Assessments'],['services','Legal Services'],['deportation','Deportation']];
   const initialSource=sources[0]?.[0]||'',initialRow=metadata.pages[initialSource]?.dimensions?.[0]||'';
   const [source,setSource]=useState(initialSource),[row,setRow]=useState(initialRow),[column,setColumn]=useState(''),[secondColumn,setSecondColumn]=useState(''),[measure,setMeasure]=useState<Measure>('records'),[chartType,setChartType]=useState<ChartType>('bar'),[filters,setFilters]=useState<Filters>({}),[drawer,setDrawer]=useState(false),[filterSearch,setFilterSearch]=useState(''),[availableFilters,setAvailableFilters]=useState<Record<string,string[]>>({}),[result,setResult]=useState<StudioResult|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState(''),[graph,setGraph]=useState<any>(null);
   const [options,setOptions]=useState<StudioChartOptions>(defaultOptions);
   const [customColors,setCustomColors]=useState(false),[markColors,setMarkColors]=useState<Record<string,string>>({}),[textColors,setTextColors]=useState<Record<string,string>>({});
+  const [builderChart,setBuilderChart]=useState(defaultBuilderChart);
+  const [customizing,setCustomizing]=useState(false);
+  const [chartNotice,setChartNotice]=useState('');
   const sourceMeta=metadata.pages[source];
   const dimensions=useMemo(()=>(sourceMeta?.dimensions||Object.keys(sourceMeta?.filters||{})).filter(field=>!excludeFields?.(field)),[sourceMeta,excludeFields]);
   const activeCount=Object.values(filters).reduce((total,values)=>total+values.length,0);
@@ -36,10 +42,24 @@ export default function Studio({metadata,theme,sourceOptions,studioLoader,exclud
   useEffect(()=>{setFilters({});setColumn('');setSecondColumn('');setMeasure('records');setResult(null);setRow(metadata.pages[source]?.dimensions?.[0]||'')},[source,metadata]);
   useEffect(()=>{const controller=new AbortController();getLegalExplorerFilters(source,controller.signal,filters).then(result=>{if(!controller.signal.aborted)setAvailableFilters(Object.fromEntries(result.columns.filter(column=>!excludeFields?.(column.name)).map(column=>[column.name,column.values])))}).catch(reason=>{if(!controller.signal.aborted)setError(reason.message||"Unable to load filter options")});return()=>controller.abort()},[source,filters,sourceMeta,excludeFields]);
   const pivotSecond=chartType==='table'?secondColumn:'';
-  useEffect(()=>{if(!source||!row||!dimensions.includes(row)||(column&&!dimensions.includes(column))||(pivotSecond&&!dimensions.includes(pivotSecond))){setBusy(false);return}const controller=new AbortController();setBusy(true);setError('');(studioLoader||getStudio)(source,row,column,filters,measure,controller.signal,pivotSecond).then(next=>{if(!controller.signal.aborted)setResult(next)}).catch(reason=>{if(reason.name!=='AbortError')setError(reason.message)}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});return()=>controller.abort()},[source,row,column,pivotSecond,filters,measure,studioLoader,dimensions]);
+  useEffect(()=>{if(!source||!row||!dimensions.includes(row)||(column&&!dimensions.includes(column))||(pivotSecond&&!dimensions.includes(pivotSecond))){setBusy(false);return}const controller=new AbortController();setBusy(true);setError('');(studioLoader||getStudio)(source,row,column,filters,measure,controller.signal,pivotSecond).then(next=>{if(!controller.signal.aborted)setResult(next)}).catch(reason=>{if(!controller.signal.aborted&&reason.name!=='AbortError'){setError(reason.message);if(customizeCharts)setResult(null)}}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});return()=>controller.abort()},[source,row,column,pivotSecond,filters,measure,studioLoader,dimensions,customizeCharts]);
   useEffect(()=>{setOptions(current=>({...current,orientation:chartType==='bar'?'horizontal':chartType==='stacked'?'vertical':current.orientation,valueMode:!column&&['percent-row','percent-series'].includes(current.valueMode)?'percent-total':current.valueMode}))},[chartType,column]);
 
-  const view=useMemo(()=>result?transformStudioResult(result,options):null,[result,options]);
+  useEffect(()=>{
+    if(!customizeCharts)return;
+    const reason=chartUnavailable(builderChart.type,hasSeries);
+    const needsTotal=!hasSeries&&['percent-row','percent-series'].includes(builderChart.options.valueMode);
+    if(reason)setChartNotice(reason+' Switched to Ranked bar.');
+    if(reason||needsTotal)setBuilderChart(current=>{
+      const next=reason?selectBuilderType(current,'bar'):current;
+      return needsTotal?{...next,options:{...next.options,valueMode:'percent-total'}}:next;
+    });
+  },[customizeCharts,hasSeries,builderChart.type,builderChart.options.valueMode]);
+
+  const chartTitle=label(row)+(column?' by '+label(column):'');
+  const builderSpec=useMemo(()=>customizeCharts&&chartType!=='table'&&!busy&&!chartUnavailable(builderChart.type,hasSeries)
+    ?buildBuilderChart(result,builderChart,theme,chartTitle):null,[customizeCharts,chartType,busy,hasSeries,result,builderChart,theme,chartTitle]);
+  const view=useMemo(()=>result&&(!customizeCharts||chartType==='table')?transformStudioResult(result,options):null,[result,options,customizeCharts,chartType]);
   const colorKeys=useMemo(()=>view?(view.columns.length>1?view.columns:view.rows):[],[view]);
   const chart=useMemo(()=>buildChart(view,chartType,theme,options,customColors?markColors:{},customColors?textColors:{}),[view,chartType,theme,options,customColors,markColors,textColors]);
   const setOption=<K extends keyof StudioChartOptions>(key:K,value:StudioChartOptions[K])=>setOptions(current=>({...current,[key]:value}));
@@ -59,9 +79,17 @@ export default function Studio({metadata,theme,sourceOptions,studioLoader,exclud
         <Select label="Columns / Series" value={column} onChange={setColumn} options={[['','None'],...dimensions.filter(dimension=>dimension!==row).map(dimension=>[dimension,label(dimension)] as [string,string])]} searchable/>
         {chartType==='table'&&<Select label="Second columns" value={secondColumn} onChange={setSecondColumn} options={[['','None'],...dimensions.filter(dimension=>dimension!==row&&dimension!==column).map(dimension=>[dimension,label(dimension)] as [string,string])]} searchable/>}
         <Select label="Measure" value={measure} onChange={value=>setMeasure(value as Measure)} options={source==='deportationrecords'?[['records','PN IDs']]:[['records',source==='legalservices'?'Service IDs':source==='beneficiaries'?'Case IDs':'Assessment IDs'],['beneficiaries','Unique beneficiaries']]}/>
-        <Select label="Output" value={chartType} onChange={value=>setChartType(value as ChartType)} options={[['bar','Ranked bar'],['stacked','Stacked bar'],['line','Line'],['donut','Donut'],['heatmap','Heatmap'],['table','Pivot table']]}/>
+        {customizeCharts?<AppSelect label="Output" preserveOrder value={chartType==='table'?'table':builderChart.type}
+          options={[...builderChartTypes.filter(([type])=>!chartUnavailable(type,hasSeries)),['table','Pivot table']]}
+          onChange={value=>{
+            setChartNotice('');
+            if(value==='table'){setChartType('table');return}
+            const choice=builderChartTypes.find(([type])=>type===value);
+            if(choice){setChartType('bar');setBuilderChart(current=>selectBuilderType(current,choice[0]))}
+          }}/>:<Select label="Output" value={chartType} onChange={value=>setChartType(value as ChartType)} options={[['bar','Ranked bar'],['stacked','Stacked bar'],['line','Line'],['donut','Donut'],['heatmap','Heatmap'],['table','Pivot table']]}/>}
       </div>
-      <section className="studio-options" aria-label="Chart options">
+      {chartNotice&&chartType!=='table'&&<p className="builder-chart-notice" role="status">{chartNotice}</p>}
+      {(!customizeCharts||chartType==='table')&&<section className="studio-options" aria-label="Chart options">
         <SlidersHorizontal className="studio-options-icon" aria-hidden="true"/>
         <div className="studio-option-grid">
           <Select label="Sort categories" value={options.sort} onChange={value=>setOption('sort',value as StudioSort)} options={[['value-desc','Value: high to low'],['value-asc','Value: low to high'],['label-asc','Label: A to Z'],['label-desc','Label: Z to A'],['source','Source order']]}/>
@@ -70,12 +98,35 @@ export default function Studio({metadata,theme,sourceOptions,studioLoader,exclud
           {showLabels&&<Select label="Data labels" value={options.labelMode} onChange={value=>setOption('labelMode',value as StudioLabelMode)} options={[['auto','Automatic'],['show','Always show'],['hide','Hide']]}/>}
           {showOrientation&&<Select label="Orientation" value={options.orientation} onChange={value=>setOption('orientation',value as StudioOrientation)} options={[['horizontal','Horizontal'],['vertical','Vertical']]}/>}
         </div>
-      </section>
+      </section>}
       <div className="studio-actions studio-shared-filter-actions"><button className="primary" onClick={()=>setDrawer(true)}><AnimatedActionIcon type="filters"/>Filters {activeCount>0&&<b>{activeCount}</b>}</button><button className="soft" disabled={!activeCount} onClick={()=>setFilters({})}><AnimatedActionIcon type="reset"/>Reset</button></div>
-      {theme==='multicolor'&&chartType!=='table'&&<section className="studio-color-panel"><div className="studio-color-head"><div><strong>Answer colors</strong><span>Use the curated palette or customize chart and label colors independently.</span></div><label className="color-toggle"><input type="checkbox" checked={customColors} onChange={event=>setCustomColors(event.target.checked)}/><i/><span>Custom colors</span></label></div>{customColors&&<div className="studio-color-grid">{colorKeys.map((key,index)=><div className="answer-color" key={key}><span title={key}>{key}</span><label>Chart<input type="color" value={markColors[key]||palette[index%palette.length]} onChange={event=>setMarkColors(colors=>({...colors,[key]:event.target.value}))}/></label><label>Text<input type="color" value={textColors[key]||defaultText[index%defaultText.length]} onChange={event=>setTextColors(colors=>({...colors,[key]:event.target.value}))}/></label></div>)}</div>}</section>}
+      {!customizeCharts&&theme==='multicolor'&&chartType!=='table'&&<section className="studio-color-panel"><div className="studio-color-head"><div><strong>Answer colors</strong><span>Use the curated palette or customize chart and label colors independently.</span></div><label className="color-toggle"><input type="checkbox" checked={customColors} onChange={event=>setCustomColors(event.target.checked)}/><i/><span>Custom colors</span></label></div>{customColors&&<div className="studio-color-grid">{colorKeys.map((key,index)=><div className="answer-color" key={key}><span title={key}>{key}</span><label>Chart<input type="color" value={markColors[key]||palette[index%palette.length]} onChange={event=>setMarkColors(colors=>({...colors,[key]:event.target.value}))}/></label><label>Text<input type="color" value={textColors[key]||defaultText[index%defaultText.length]} onChange={event=>setTextColors(colors=>({...colors,[key]:event.target.value}))}/></label></div>)}</div>}</section>}
     </div>
     {error&&<div className="error glass">{error}</div>}
-    <article className="studio-canvas glass"><div className="card-title"><div><h3>{label(row)}{column?` by ${label(column)}`:''}</h3><p>{result?`${formatNumber(result.total)} filtered ${measure==='beneficiaries'?'beneficiaries':'records'} · 2026 YTD`:''}</p></div><div className="chart-actions">{chartType!=='table'&&<ExportButtons graph={graph} title={`${label(row)}${column?` by ${label(column)}`:''}`}/>}<span className="studio-badge"><Table2/>{chartType==='table'?'Pivot':'Interactive chart'}</span></div></div>{busy&&!result?<div className="loading"><div/><span>Building analysis…</span></div>:chartType==='table'?<StudioTable view={view}/>:chart&&<ChartFrame className="studio-plot"><Plot key={`${source}-${row}-${column}-${chartType}-${theme}`} useResizeHandler onInitialized={(_,graphDiv)=>setGraph(graphDiv)} data={chart.data as any} layout={chart.layout as any} config={plotConfig} style={{width:'100%',height:'100%'}}/></ChartFrame>}</article>
+    <article className="studio-canvas glass">
+      <div className="card-title">
+        <div>
+          <h3 className={customizeCharts&&chartType!=='table'&&builderSpec?'sr-only':undefined}>{builderSpec?.title||chartTitle}</h3>
+          <p>{result?formatNumber(result.total)+' filtered '+(measure==='beneficiaries'?'beneficiaries':'records')+(customizeCharts?'':' · 2026 YTD'):''}</p>
+        </div>
+        <div className="chart-actions">
+          {chartType!=='table'&&<>
+            {customizeCharts&&<button type="button" className="primary builder-customize-button" disabled={busy} onClick={()=>setCustomizing(true)}><SlidersHorizontal size={18} aria-hidden="true"/> Customize chart</button>}
+            {!customizeCharts&&<ExportButtons graph={graph} title={chartTitle}/>}
+          </>}
+          {customizeCharts&&<StudioExport graph={builderSpec&&graph?.isConnected?graph:null} title={builderSpec?.title||chartTitle}
+            chartTable={builderSpec?.table} view={builderSpec?.view??view} rowLabel={label(row)} table={chartType==='table'} busy={busy}/>}
+          {(!customizeCharts||chartType==='table')&&<span className="studio-badge"><Table2/>{chartType==='table'?'Pivot':'Interactive chart'}</span>}
+        </div>
+      </div>
+      {busy&&(customizeCharts||!result)?<div className="loading"><div/><span>Building analysis…</span></div>
+        :chartType==='table'?<StudioTable view={view}/>
+        :customizeCharts?(builderSpec?<BuilderPlot spec={builderSpec} settings={builderChart} onGraph={setGraph}
+          onColor={(key,value)=>setBuilderChart(current=>({...current,marks:{...current.marks,[key]:value}}))}/>:<p className="builder-chart-notice">No data for the current selection.</p>)
+        :chart&&<ChartFrame className="studio-plot"><Plot key={source+'-'+row+'-'+column+'-'+chartType+'-'+theme} useResizeHandler onInitialized={(_,graphDiv)=>setGraph(graphDiv)} data={chart.data as any} layout={chart.layout as any} config={plotConfig} style={{width:'100%',height:'100%'}}/></ChartFrame>}
+    </article>
+    {customizing&&<StudioCustomize settings={builderChart} result={result} theme={theme} title={chartTitle} hasBreakdown={hasSeries}
+      onClose={()=>setCustomizing(false)} onApply={next=>{setBuilderChart(next);setChartNotice('');setCustomizing(false)}}/>}
     {drawer&&<SharedFilterDrawer title="Filter Custom Builder" eyebrow="ANALYTICS STUDIO FILTERS" onClose={()=>setDrawer(false)} onReset={()=>setFilters({})} resetDisabled={!activeCount} search={filterSearch} onSearchChange={setFilterSearch}
       fields={Object.entries(availableFilters).map(([field,values])=>({key:field,label:label(field),values,selected:filters[field]||[],formatCaption:(value:string)=>filterValueLabel(field,value),onChange:(items:string[])=>setFilters(current=>({...current,[field]:items}))}))}/>}
   </>;

@@ -1,3 +1,4 @@
+import {decorateBars} from './chartMarkAppearance';
 import {projectKoboChart} from './koboChartDensity';
 import {measured} from './koboMeasures';
 import {measureChartSpec} from './koboMeasureChartSpec';
@@ -9,9 +10,9 @@ import type {Theme} from './types';
 import type {KoboQuestionSettings} from './koboTypes';
 import {currentKoboTheme,koboThemeColor} from './koboThemeColors';
 import {chartGrid,chartInk} from './ChartPrimitives';
-import {barCategoryGutter,categoryCaption,chartCaption,columnLabelSlot,fittedLegendHeight,fittedLegendLabel,fixedColumnCaptions,fixedSideLegendWidth,rotatedCategoryDepth} from './koboChartLabels';
+import {automaticColumnSpacing,barCategoryGutter,categoryCaption,chartCaption,columnLabelSlot,fittedLegendHeight,fittedLegendLabel,fixedColumnCaptions,fixedSideLegendWidth,rotatedCategoryDepth,fittedColumnLabelFont} from './koboChartLabels';
 import {barValueLabel,insideBarValueLabel,labelInk,outsideBarLabelPadding,outsideBarValueRange,supportsBarLabelPosition} from './koboDataLabels';
-import {answerRowPadding,barWidthLayout,chartAxisLines,chartLabel,chartLegendPlacement,columnDomain,fixedChartWidth,koboChartFontFamily,requestedChartHeight,resolveAppearance,titleSpacingPoints,valueAxisVisibility} from './koboAppearance';
+import {answerRowPadding,barWidthLayout,chartAxisLines,chartLabel,chartLegendPlacement,columnDomain,columnHeightShare,fixedChartWidth,koboChartFontFamily,requestedChartHeight,resolveAppearance,titleSpacingPoints,valueAxisVisibility} from './koboAppearance';
 import {koboScreenChartPage,koboScreenChartRows,isDenseKoboChart,readableKoboChartType,type KoboChartPanel} from './koboChartDensity';
 import {groupedBarPositions} from './koboGroupedBars';
 
@@ -99,6 +100,7 @@ export function chartSpec(result:KoboChartPanel,language:string,exporting=false,
  const spec=baseChartSpec(result,language,exporting,themeOverride,fixedWidth??containerWidth,colorSettings,!!fixedWidth);
  if(fixedWidth){spec.layout.width=fixedWidth;spec.layout.autosize=false}
  const appearance=resolveAppearance(result.appearance);
+ decorateBars(spec.data as Partial<import('plotly.js').PlotData>[],spec.layout,result.appearance);
  const chartFont=koboChartFontFamily(appearance.fontFamily,language);
  spec.layout.font={...spec.layout.font,family:chartFont};
  const title=appearance.title.trim();
@@ -161,16 +163,23 @@ function baseChartSpec(result:KoboChartPanel,language:string,exporting=false,the
  const left=categoryWidth+(showlegend&&legendLeft?legendWidth:0),right=showlegend&&legendRight?legendWidth:Math.max(25,labelFont*2);
  const captionSpacing=categoryFont*5.5+12;
  const barWidth=barWidthLayout(appearance,horizontal),pitch=barWidth.pitch;
- const columnShare=type==='column'?barWidth.columnShare:1;
- const labelSlot=type==='column'&&categoryFont>(exporting?28:12)?columnLabelSlot(shown.map(row=>row.label),categoryFont,appearance.categoryLabels):0;
+ const columnLabels=type==='column'?shown.map(row=>row.label):[];
+ const initialColumnShare=type==='column'?barWidth.columnShare:1;
+ const labelSlot=type==='column'&&categoryFont>(exporting?28:12)?columnLabelSlot(columnLabels,categoryFont,appearance.categoryLabels):0;
  const columnWidth=!fixedWidth&&(type==='column'||(exporting&&type==='line'))
-  ?Math.max(width,shown.length*Math.max(labelSlot/columnShare,captionSpacing,72*(type==='column'?pitch:1),(stacked?1:seriesCount)*(labelFont*3+16)*(type==='column'?pitch:1))+left+right):undefined;
- const usable=Math.max(80,(columnWidth||width)-left-right),stride=fullExportCaptions||horizontal||type==='column'?1:Math.max(1,Math.ceil(shown.length*captionSpacing/usable));
+  ?Math.max(width,shown.length*Math.max(labelSlot/(appearance.barSpacing==='custom'?barWidth.captionShare:initialColumnShare),captionSpacing,72*(type==='column'?pitch:1),(stacked?1:seriesCount)*(labelFont*3+16)*(type==='column'?pitch:1))+left+right):undefined;
+ const usable=Math.max(80,(columnWidth||width)-left-right);
+ const columnLayout=type==='column'&&appearance.barWidth==='custom'&&appearance.barSpacing==='auto'
+  ?automaticColumnSpacing(barWidth,columnLabels,usable,categoryFont,appearance.categoryLabels):barWidth;
+ const columnShare=type==='column'?columnLayout.columnShare:1;
+ const customColumnSpacing=type==='column'&&appearance.barSpacing==='custom';
+ const stride=fullExportCaptions||horizontal||type==='column'?1:Math.max(1,Math.ceil(shown.length*captionSpacing/usable));
+ const tickFont=customColumnSpacing?fittedColumnLabelFont(columnLabels,usable*columnShare,categoryFont,appearance.categoryLabels):categoryFont;
  const ticks=shown.filter((_,index)=>index%stride===0);
  const captionWidth=usable*columnShare/Math.max(1,ticks.length)-12;
  const rotate=!horizontal&&appearance.categoryLabels==='rotate';
- const fixedCaptions=fixedWidth&&type==='column'
-  ?fixedColumnCaptions(ticks.map(row=>row.label),usable*columnShare,categoryFont,appearance.categoryLabels,appearance.categoryLabelLines||Infinity)
+ const fixedCaptions=(fixedWidth||customColumnSpacing)&&type==='column'
+  ?fixedColumnCaptions(ticks.map(row=>row.label),usable*columnShare,tickFont,appearance.categoryLabels,appearance.categoryLabelLines||Infinity)
   :undefined;
  const captions=fixedCaptions?.captions??(horizontal?barCaptions:ticks.map(row=>categoryCaption(row.label,Math.min(32,Math.max(5,captionWidth/(categoryFont*.57))),appearance.categoryLabelLines||(fullExportCaptions||fixedWidth?Infinity:4),appearance.categoryLabels,false,type==='column')));
  const lines=Math.max(1,...captions.map(text=>text.split('<br>').length));
@@ -191,23 +200,26 @@ function baseChartSpec(result:KoboChartPanel,language:string,exporting=false,the
  const rowPadding=answerRowPadding[appearance.answerSpacing];
  const band=Math.max((exporting?34:40)*pitch+rowPadding-14,lines*categoryFont*1.35+rowPadding,
   (stacked?1:seriesCount)*(labelFont*1.5+8+(rowPadding-14)/2)*pitch/.8);
- const automaticHeight=horizontal?Math.max(bottom+top+((exporting?650:330)-bottom-top)*pitch+(rowPadding-14)*4,shown.length*band+bottom+top):exporting?750:Math.max(360,bottom+220);
+ const automaticHeight=horizontal?Math.max(bottom+top+((exporting?650:330)-bottom-top)*pitch+(rowPadding-14)*4,shown.length*band/(appearance.barSpacing==='custom'?barWidth.captionShare:1)+bottom+top):exporting?750:Math.max(360,bottom+220);
  // A requested height is a minimum for horizontal comparisons: never squeeze labels into thinner rows.
  const configuredHeight=requestedChartHeight(appearance);
  const requestedHeight=configuredHeight?Math.round(configuredHeight*(exporting?1.4:1)):automaticHeight;
  const height=horizontal||fixedWidth||fullExportCaptions||rotate||appearance.categoryLabelSize||appearance.categoryLabelLines||appearance.customHeight?Math.max(requestedHeight,horizontal?automaticHeight:bottom+top+(appearance.customHeight?140:220)):requestedHeight;
  const useCategoryIds=exporting||type!=='line'||result.kind!=='date';
  const position=(row:typeof shown[number])=>useCategoryIds?row.id:row.label;
- const categoryAxis={...(useCategoryIds?{type:'category' as const,categoryorder:'array' as const,categoryarray:shown.map(position)}:{}),tickmode:'array' as const,tickvals:ticks.map(position),ticktext:captions,tickangle:rotate?-45:0,tickfont:{size:categoryFont},ticklabelposition:'outside' as const,ticklabelstandoff:horizontal?10:6};
+ const categoryAxis={...(useCategoryIds?{type:'category' as const,categoryorder:'array' as const,categoryarray:shown.map(position)}:{}),tickmode:'array' as const,tickvals:ticks.map(position),ticktext:captions,tickangle:rotate?-45:0,tickfont:{size:tickFont},ticklabelposition:'outside' as const,ticklabelstandoff:horizontal?10:6};
  const labelMode=appearance.labels==='auto'?(percentage?'percent':'count'):appearance.labels,visibleLabels=appearance.labels!=='hidden';
  const labelPosition=visibleLabels&&supportsBarLabelPosition(result.chart)?appearance.labelPosition:'auto';
- const insideLabels=labelPosition==='inside',outsideLabels=labelPosition==='outside'&&!stacked;
+ const insideLabels=labelPosition==='inside'||labelPosition==='center',outsideLabels=(labelPosition==='outside'||labelPosition==='callout')&&!stacked;
  const maximum=Math.max(result.chartMaximum||0,...shown.map(row=>result.breakdowns.length?(stacked?row.series?.reduce((sum,entry)=>sum+value(entry),0)||0:Math.max(0,...(row.series||[]).map(entry=>value(entry)))):value(row)));
- const plotHeight=Math.max(80,height-bottom-top);
+ const heightShare=type==='column'?columnHeightShare(appearance):1;
+ const plotHeight=Math.max(80,height-bottom-top)*heightShare;
  const valueExtent=horizontal?usable:plotHeight;
- const gap=type==='histogram'?0:barWidth.gap;
+ const gap=type==='histogram'?0:columnLayout.gap;
  const groupGap=type==='histogram'?0:.04;
- const thickness=(horizontal?plotHeight:usable*columnShare)/Math.max(1,shown.length)/(stacked?1:seriesCount)*(1-gap);
+ const rowTickFont=horizontal&&appearance.barSpacing==='custom'?
+  Math.max(1,Math.min(categoryFont,plotHeight*barWidth.rowShare/Math.max(1,shown.length)/lines/1.35)):categoryFont;
+ const thickness=(horizontal?plotHeight*barWidth.rowShare:usable*columnShare)/Math.max(1,shown.length)/(stacked?1:seriesCount)*(1-gap);
  let outsidePadding=0;
  const pieTotal=shown.reduce((sum,row)=>sum+value(row),0);
  const hoverNumber=new Intl.NumberFormat(language,{maximumFractionDigits:2});
@@ -231,7 +243,8 @@ function baseChartSpec(result:KoboChartPanel,language:string,exporting=false,the
    const labels=entries.map(entry=>entry&&(appearance.labels!=='auto'||(percentage?entry.percent??0:entry.count)>0)?dataLabel(entry):'');
    const inside=insideLabels?labels.map((text,index)=>insideBarValueLabel(text,values[index],maximum,valueExtent*.88,thickness,labelFont,8*scale,horizontal,stacked)):[];
    const placed=labels.map((text,index)=>{
-    const label=insideLabels?inside[index]:outsideLabels?{text,position:'outside'}:barValueLabel(text,values[index],maximum,valueExtent*.88,thickness,labelFont,horizontal,stacked);
+    if(customColumnSpacing&&text.length*labelFont*.65+6>usable*columnShare/Math.max(1,shown.length)/(stacked?1:seriesCount))return {text:'',position:'none'};
+    const label=labelPosition==='center'&&inside[index]?.position!=='inside'?{text:'',position:'none'}:insideLabels?inside[index]:outsideLabels?{text,position:'outside'}:barValueLabel(text,values[index],maximum,valueExtent*.88,thickness,labelFont,horizontal,stacked);
     if(label.text&&label.position==='outside'&&(outsideLabels||insideLabels)){
      const padding=outsideBarLabelPadding(label.text,labelFont,horizontal);
      const room=insideLabels&&maximum>0?Math.max(0,1-values[index]/maximum)*valueExtent*.88:0;
@@ -242,8 +255,8 @@ function baseChartSpec(result:KoboChartPanel,language:string,exporting=false,the
    const fill=shown.map(row=>markColor(result,{answer:row.id,...(column.id?{breakdown:column.id}:{})},theme));
    const contrast=Array.isArray(fill)?fill.map(labelInk):labelInk(fill);
    data.push({type:type==='line'?'scatter':'bar',mode:type==='line'?visibleLabels?'text+lines+markers':'lines+markers':undefined,name:legendLabel(column.label||result.label),orientation:horizontal?'h':undefined,...positions?.[seriesIndex],
-    x:horizontal?values:shown.map(position),y:horizontal?shown.map(position):values,text:visibleLabels?(type==='line'?labels.map((text,index)=>appearance.labels==='auto'&&index%Math.max(stride,Math.ceil(shown.length*labelFont*4/usable))!==0?'':text):placed.map(label=>label.text)):undefined,textposition:type==='line'?'top center':visibleLabels?placed.map(label=>label.position):'none',cliponaxis:false,
-    ...(type!=='line'?{insidetextanchor:'end' as const,insidetextfont:{color:contrast,size:insideLabels?inside.map(label=>label.size):labelFont,weight:700},outsidetextfont:{color:ink,size:labelFont,weight:700},textangle:0,constraintext:insideLabels?'inside':'none'}:{textfont:{color:ink,size:labelFont,weight:700}}),
+    x:horizontal?values:shown.map(position),y:horizontal?shown.map(position):values,text:visibleLabels?(type==='line'?labels.map((text,index)=>appearance.labels==='auto'&&index%Math.max(stride,Math.ceil(shown.length*labelFont*4/usable))!==0?'':text):labelPosition==='callout'?labels:placed.map(label=>label.text)):undefined,textposition:type==='line'?'top center':visibleLabels?placed.map(label=>label.position):'none',cliponaxis:false,
+    ...(type!=='line'?{insidetextanchor:labelPosition==='center'?'middle' as const:'end' as const,insidetextfont:{color:contrast,size:insideLabels?inside.map(label=>label.size):labelFont,weight:700},outsidetextfont:{color:ink,size:labelFont,weight:700},textangle:0,constraintext:insideLabels?'inside':'none'}:{textfont:{color:ink,size:labelFont,weight:700}}),
     marker:{color:result.stackedAnswers?markColor(result,{answer:'',breakdown:column.id},theme):fill},line:{color:result.colors[column.id||'series']||(koboThemeColor(column.id||'series',theme))},
     ...(result.stackedAnswers?.highlightedSeries?{opacity:result.stackedAnswers.highlightedSeries===column.id?1:.55}:{}),
     customdata:entries.map((entry,index)=>[entry?.count??0,entry?.percent==null?'-':`${entry.percent}%`,shown[index].label,shown[index].id,column.id||null]),hovertext:entries.map((entry,index)=>hoverText(shown[index].label,entry?.count,chartPercent(entry,decimals),column.id?column.label:undefined)),hovertemplate:'%{hovertext}<extra></extra>'} as unknown as Data); // Plotly supports per-point positions and font colors beyond the bundled TS declarations.
@@ -256,6 +269,6 @@ function baseChartSpec(result:KoboChartPanel,language:string,exporting=false,the
   paper_bgcolor:exporting?'#ffffff':'transparent',plot_bgcolor:exporting?'#ffffff':'transparent',font:{color:ink,size:font},
   margin:{l:left,r:right,t:top,b:bottom},
   xaxis:{...axis,...chartAxisLines(appearance,'x',horizontal),...(horizontal?{...metricAxis,...(valueRange?{range:valueRange}:{})}:categoryAxis),...(type==='column'?{domain:columnDomain(columnShare)}:{})},
-  yaxis:{...axis,...chartAxisLines(appearance,'y',!horizontal),autorange:horizontal?'reversed':!valueRange,...(!horizontal?{...metricAxis,...(valueRange?{range:valueRange}:{})}:categoryAxis)},
+  yaxis:{...axis,...chartAxisLines(appearance,'y',!horizontal),autorange:horizontal?'reversed':!valueRange,...(!horizontal?{...metricAxis,...(valueRange?{range:valueRange}:{}),...(heightShare<1?{domain:[0,heightShare] as [number,number]}:{})}:{...categoryAxis,tickfont:{size:rowTickFont},domain:columnDomain(barWidth.rowShare)})},
   barmode:appearance.bars,bargap:gap,bargroupgap:groupGap,showlegend,legend}};
 }

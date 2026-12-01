@@ -1,9 +1,9 @@
-import {RefreshCw} from "lucide-react";
+import {CircleAlert, CircleCheck, Download, ExternalLink, RefreshCw} from "lucide-react";
 import {UpdateFallbackNotice} from "./UpdateFallbackNotice";
 import {formatUpdateSize, UpdateReleaseNotes} from "./UpdateReleaseNotes";
 import {activeUpdatePhases, type useAppUpdate} from "./useAppUpdate";
 
-export function AppUpdateDialog({info, status, open, checking, checkError, check, install, close}: ReturnType<typeof useAppUpdate>) {
+export function AppUpdateDialog({info, status, open, checking, checkError, check, install, close, appName = "Iraq Data Analysis", releaseUrl, restartNote}: ReturnType<typeof useAppUpdate> & {appName?: string; releaseUrl?: string; restartNote?: string}) {
   if (!open) return null;
 
   let heading = "Checking for updates…";
@@ -12,16 +12,28 @@ export function AppUpdateDialog({info, status, open, checking, checkError, check
   else if (!checking && info) heading = info.enabled ? "You’re up to date" : "Updates need configuration";
 
   const updating = status && activeUpdatePhases.includes(status.phase);
-  const canInstall = info?.available && !checkError && !updating;
+  const canInstall = info?.available && !checking && !checkError && !updating;
   const closingDisabled = status?.phase === "installing" || status?.phase === "restarting";
 
+  const standalone = Boolean(releaseUrl);
+  const Icon = checking || updating ? RefreshCw : checkError || status?.phase === "error" ? CircleAlert : info?.available ? Download : CircleCheck;
   return <div className="modal-backdrop">
-    <section className="update-modal glass" role="dialog" aria-modal="true" aria-label="Application update">
-      <div className="update-icon" data-updating={checking || Boolean(updating)} aria-hidden="true"><RefreshCw/></div>
-      <span className="eyebrow">APPLICATION UPDATE</span>
-      <h2>{heading}</h2>
-      {checking && <p role="status" className="update-check-status">Looking for the latest version of Iraq Data Analysis.</p>}
+    <section className={`update-modal glass${standalone ? " update-modal-standalone" : ""}`} role="dialog" aria-modal="true" aria-label="Application update">
+      <div className="update-heading">
+        <div className="update-icon" data-updating={checking || Boolean(updating)} data-error={Boolean(checkError)} aria-hidden="true">
+          {standalone ? <Icon/> : <RefreshCw/>}
+        </div>
+        <div className="update-heading-copy">
+          <span className="eyebrow">{standalone ? appName : "APPLICATION UPDATE"}</span>
+          <h2>{heading}</h2>
+        </div>
+      </div>
+      {checking && <p role="status" className="update-check-status">Looking for the latest version of {appName}.</p>}
       {checkError && <p role="alert" className="update-check-error">{checkError}</p>}
+      {checkError && standalone && releaseUrl &&
+        <a className="update-release-recovery" href={releaseUrl} target="_blank" rel="noopener noreferrer">
+          Open GitHub releases <ExternalLink size={14} aria-hidden="true"/>
+        </a>}
       {info?.available && <>
         {checkError && <p>Release notes from the last check for version {info.latestVersion}.</p>}
         <UpdateReleaseNotes notes={info.notes} sizeBytes={info.sizeBytes}/>
@@ -36,7 +48,8 @@ export function AppUpdateDialog({info, status, open, checking, checkError, check
         </small>}
         {status.error && <em>{status.error}</em>}
       </div>}
-      {info?.available && <UpdateFallbackNotice failed={status?.phase === "error"}/>}
+      {info?.available && restartNote && !updating && <p>{restartNote}</p>}
+      {info?.available && <UpdateFallbackNotice failed={status?.phase === "error"} releaseUrl={releaseUrl}/>}
       <div className="update-actions">
         {checkError && <button className="primary" onClick={check}>Check again</button>}
         {canInstall && <button className="primary" onClick={install}>{status?.phase === "error" ? "Try again" : "Update now"}</button>}

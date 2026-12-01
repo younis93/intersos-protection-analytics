@@ -51,6 +51,37 @@ def test_opening_cache_uses_current_revision_and_settings(tmp_path, sample):
         assert client.post(f'{path}/analysis', json=settings).status_code == 404
 
 
+def test_opening_reuses_only_cached_analysis_for_saved_settings(tmp_path, sample):
+    store = ProjectStore(tmp_path / 'projects.sqlite3')
+    project = store.create('Assessment', sample[0], b'form', b'data')
+    app = FastAPI()
+    for workspace in ('kobo', 'custom'):
+        app.include_router(kobo_api.make_router(store, prefix=f'/api/{workspace}'))
+
+    with TestClient(app) as client, patch.object(kobo_api, 'analyze', wraps=kobo_api.analyze) as analyze:
+        for workspace in ('kobo', 'custom'):
+            path = f'/api/{workspace}/projects/{project["id"]}'
+            cold = client.get(path, params={'includeAnalysis': True}).json()
+            assert 'initialAnalysis' not in cold
+            alternate = {**cold['settings'], 'language': 'ar'}
+            assert client.post(f'{path}/analysis', json={'settings': alternate}).status_code == 200
+            assert 'initialAnalysis' not in client.get(path, params={'includeAnalysis': True}).json()
+
+            saved = client.post(f'{path}/analysis', json={'settings': cold['settings']}).json()
+            before = analyze.call_count
+            warm = client.get(path, params={'includeAnalysis': True}).json()
+            assert warm.pop('initialAnalysis') == saved
+            assert warm == cold
+            assert analyze.call_count == before
+            assert 'initialAnalysis' not in client.get(path).json()
+
+        store.save(project['id'], KoboSettings(language='ar'))
+        for workspace in ('kobo', 'custom'):
+            reopened = client.get(f'/api/{workspace}/projects/{project["id"]}', params={'includeAnalysis': True}).json()
+            assert reopened['settings']['language'] == 'ar'
+            assert 'initialAnalysis' not in reopened
+
+
 def test_opening_cache_eviction_and_size_limit():
     cache = kobo_api.ProjectResponseCache()
     cache.max_entries = 2

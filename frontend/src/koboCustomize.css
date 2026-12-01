@@ -111,3 +111,53 @@
 .kobo-answer-share>strong{color:var(--blue);font-size:21px;font-variant-numeric:tabular-nums}
 .kobo-answer-share small{color:var(--muted)}
 .kobo-answer-share ul{margin:5px 0;padding-inline-start:18px}
+
+/* Keep the three settings cards distinct within the scrollable pane. */
+.kobo-customize .kobo-values-section>.kobo-values-card{
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  background:var(--panel-strong);
+}
+.kobo-values-section>.kobo-values-card>header{
+  padding-block-end:10px;
+  border-block-end:1px solid var(--line);
+}
+.kobo-values-section>.kobo-values-card>header>h4{
+  font-size:15px;
+  font-weight:700;
+}
+.kobo-customize .kobo-values-section :is(.kobo-percentage-group,.kobo-connection-percentages){
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  min-width:0;
+  padding:12px 0 0;
+  border:0;
+  border-block-start:1px solid var(--line);
+  border-radius:0;
+  background:transparent;
+}
+.kobo-values-section .kobo-percentage-group>h5{
+  margin:0;
+  font-size:13px;
+  font-weight:650;
+}
+.kobo-values-section .kobo-percentage-group>.soft{justify-self:start}
+.kobo-values-section .kobo-original-connections{margin:0;background:var(--panel)}
+.kobo-values-section :is(p,h4,h5,.app-select-trigger){overflow-wrap:anywhere}
+
+.kobo-customize .kobo-format-menu{
+ position:absolute;z-index:40;width:min(210px,calc(100% - 16px));padding:5px;
+ border:1px solid var(--line);border-radius:12px;background-color:var(--bg);
+ background-image:linear-gradient(var(--panel-strong),var(--panel-strong));
+ box-shadow:0 10px 28px #0003;
+}
+.kobo-customize .kobo-format-menu>button{
+ display:flex;align-items:center;gap:9px;width:100%;min-height:40px;padding:8px 10px;
+ border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:13px;
+}
+.kobo-customize .kobo-format-menu>button:enabled:is(:hover,:focus-visible){
+ background:color-mix(in srgb,var(--blue) 12%,var(--panel));color:var(--blue);
+}
+.kobo-customize .kobo-format-menu>button:disabled{opacity:.45}
+.kobo-format-menu svg{width:16px;height:16px;flex:none}

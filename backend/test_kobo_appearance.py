@@ -53,13 +53,14 @@ def test_axis_lines_are_independent_and_preserve_legacy_visibility(sample):
     assert (legacy.horizontalAxisLine, legacy.verticalAxisLine) == ('show', 'hide')
     settings = KoboSettings(questions={'group/needs': QuestionSettings(appearance={
         'valueAxis': 'hide', 'horizontalAxisLine': 'show', 'verticalAxisLine': 'hide',
-        'barWidth': 'custom', 'customBarWidth': 35,
+        'barWidth': 'custom', 'customBarWidth': 35, 'barSpacing': 'custom', 'customBarSpacing': 65,
     })})
     restored = KoboSettings.model_validate_json(settings.model_dump_json())
     result = next(q for q in analyze(sample[0], restored)['questions'] if q['id'] == 'group/needs')
     appearance = QuestionResult.model_validate(result).appearance
     assert (appearance.valueAxis, appearance.horizontalAxisLine, appearance.verticalAxisLine) == ('hide', 'show', 'hide')
     assert (appearance.barWidth, appearance.customBarWidth) == ('custom', 35)
+    assert (appearance.barSpacing, appearance.customBarSpacing) == ('custom', 65)
 
 
 def test_layout_prefs_survive_settings_and_analysis(sample):
@@ -207,3 +208,18 @@ def test_hidden_labels_survive_kobo_project_reopen(sample, tmp_path):
     panel = next(q for q in analyze(reopened, settings)['questions'] if q['id'] == 'group/needs')
     assert panel['appearance']['labels'] == 'hidden'
     assert panel['rows']
+
+
+def test_advanced_appearance_round_trips_for_question_settings():
+    appearance = ChartAppearance(
+        barCornerRadius=7, labelPosition='callout', switchAxes=True,
+        chartTable={'visible': True, 'values': 'both', 'totals': True, 'density': 'compact', 'limit': 10, 'valueLabel': 'Cases', 'hideValueLabel': True},
+    )
+    saved = ChartAppearance.model_validate(appearance.model_dump())
+    assert saved.barCornerRadius == 7
+    assert saved.labelPosition == 'callout'
+    assert saved.switchAxes is True
+    assert saved.chartTable.model_dump() == {
+        'visible': True, 'values': 'both', 'totals': True, 'density': 'compact', 'limit': 10, 'valueLabel': 'Cases', 'hideValueLabel': True,
+    }
+    assert ChartAppearance().chartTable.visible is False

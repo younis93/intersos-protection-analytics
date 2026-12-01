@@ -5,8 +5,8 @@ import {currentKoboTheme,koboHeatmapScale} from './koboThemeColors';
 import type {Data,Layout} from 'plotly.js';
 import type {KoboMeasureCell} from './koboTypes';
 import {measureNumber} from './koboMeasures';
-import {barCategoryGutter,categoryCaption,chartCaption,chartTickIndices,columnLabelSlot,fittedLegendHeight,fittedLegendLabel,fixedColumnCaptions,fixedSideLegendWidth,rotatedCategoryDepth} from './koboChartLabels';
-import {answerRowPadding,barWidthLayout,chartAxisLines,chartLegendPlacement,columnDomain,hideZeroPercentLabel,requestedChartHeight,resolveAppearance,valueAxisVisibility} from './koboAppearance';
+import {automaticColumnSpacing,barCategoryGutter,categoryCaption,chartCaption,chartTickIndices,columnLabelSlot,fittedLegendHeight,fittedLegendLabel,fixedColumnCaptions,fixedSideLegendWidth,rotatedCategoryDepth,fittedColumnLabelFont} from './koboChartLabels';
+import {answerRowPadding,barWidthLayout,chartAxisLines,chartLegendPlacement,columnDomain,columnHeightShare,hideZeroPercentLabel,requestedChartHeight,resolveAppearance,valueAxisVisibility} from './koboAppearance';
 import type {KoboChartPanel} from './koboChartDensity';
 import {groupedBarPositions} from './koboGroupedBars';
 import {insideBarValueLabel,labelInk,outsideBarLabelPadding,outsideBarValueRange,supportsBarLabelPosition} from './koboDataLabels';
@@ -34,12 +34,18 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  const categoryLimit=Math.min(exporting?460:300,(exporting?1300:Math.max(240,containerWidth))*.38);
  const barCharacters=Math.min(44,Math.max(5,(categoryLimit-24)/(categoryFont*.6)));
  const rowLimit=fixedWidth?Math.min(containerWidth*.36,220):Math.max(220,categoryLimit);
- const {gap,pitch,columnShare}=barWidthLayout(appearance,horizontal);
- const columnSpace=(containerWidth-130-sideWidth)*columnShare;
+ const barWidth=barWidthLayout(appearance,horizontal);
+ const {pitch,rowShare,captionShare}=barWidth;
+ const availableColumnSpace=Math.max(1,containerWidth-130-sideWidth);
+ const {columnShare,gap}=result.chart==='column'&&appearance.barWidth==='custom'&&appearance.barSpacing==='auto'
+  ?automaticColumnSpacing(barWidth,rows.map(row=>row.label),availableColumnSpace,categoryFont,appearance.categoryLabels):barWidth;
+ const columnSpace=availableColumnSpace*columnShare;
  const labelSlot=result.chart==='column'&&categoryFont>12*(exporting?1.8:1)?columnLabelSlot(rows.map(row=>row.label),categoryFont,appearance.categoryLabels):0;
  const heatmapCharacters=fixedWidth?Math.min(26,(rowLimit-24)/(categoryFont*.6)):26;
- const fixedCaptions=fixedWidth&&result.chart==='column'
-  ?fixedColumnCaptions(rows.map(row=>row.label),columnSpace,categoryFont,appearance.categoryLabels,appearance.categoryLabelLines||Infinity)
+ const customColumnSpacing=result.chart==='column'&&appearance.barSpacing==='custom';
+ const tickFont=customColumnSpacing?fittedColumnLabelFont(rows.map(row=>row.label),columnSpace,categoryFont,appearance.categoryLabels):categoryFont;
+ const fixedCaptions=(fixedWidth||customColumnSpacing)&&result.chart==='column'
+  ?fixedColumnCaptions(rows.map(row=>row.label),columnSpace,tickFont,appearance.categoryLabels,appearance.categoryLabelLines||Infinity)
   :undefined;
  const captions=fixedCaptions?.captions??rows.map(row=>categoryCaption(row.label,horizontal?barCharacters:heatmap?heatmapCharacters:12,appearance.categoryLabelLines||(horizontal&&!exporting&&!fixedWidth?5:Infinity),appearance.categoryLabels,horizontal||heatmap,result.chart==='column'));
  const rotate=appearance.categoryLabels==='rotate';
@@ -48,7 +54,8 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  const standardBand=Math.max(55,lineCount(captions)*categoryFont*1.35+14);
  const seriesBand=columns.length*(font*1.35+5)/.8;
  const seriesMinimum=rowPadding===14?0:rowPadding<14?Math.min(standardBand,seriesBand):seriesBand;
- const rowBand=Math.max(55*(horizontal?pitch:1)+rowPadding-14,lineCount(captions)*categoryFont*1.35+rowPadding,seriesMinimum+Math.max(0,rowPadding-14));
+ const minimumRowShare=horizontal&&appearance.barSpacing==='custom'?captionShare:1;
+ const rowBand=Math.max(55*(horizontal?pitch:1)+rowPadding-14,lineCount(captions)*categoryFont*1.35+rowPadding,seriesMinimum+Math.max(0,rowPadding-14))/minimumRowShare;
  const breakdownSpace=containerWidth-rowLimit-76;
  const breakdownTicks=fixedWidth&&heatmap?chartTickIndices(columns.length,breakdownSpace,categoryFont).map(index=>columns[index]):columns;
  const breakdownCharacters=fixedWidth?Math.min(18,(breakdownSpace/Math.max(1,breakdownTicks.length)-8)/(categoryFont*.6)):12;
@@ -62,7 +69,7 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  const legendHeight=fixedWidth&&layout.showlegend&&!sideLegend?fittedLegendHeight(legendLabels.map(legendName),Math.max(80,containerWidth-130),font):0;
  layout.legend={...chartLegendPlacement(appearance.legend,appearance.legendAlign,undefined,appearance.legendVerticalAlign),...(fixedWidth?{font:{size:font}}:{})};
  if(layout.showlegend&&appearance.legend==='top')layout.margin!.t=80;
- if(horizontal)layout.yaxis={...layout.yaxis,...categoryTicks(rows.map(row=>row.id),captions)};
+ if(horizontal)layout.yaxis={...layout.yaxis,...categoryTicks(rows.map(row=>row.id),captions),domain:columnDomain(rowShare)};
  if(!heatmap){
   layout.xaxis={...layout.xaxis,...chartAxisLines(appearance,'x',horizontal)};
   layout.yaxis={...layout.yaxis,...chartAxisLines(appearance,'y',!horizontal)};
@@ -73,6 +80,7 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  if(!result.trend){
   const rowAxis=horizontal||heatmap?'yaxis':'xaxis';
   layout[rowAxis]={...layout[rowAxis],...categoryTicks(rows.map(row=>row.id),captions,rotate&&!horizontal&&!heatmap?-45:0)};
+  if(customColumnSpacing)layout.xaxis={...layout.xaxis,tickfont:{size:tickFont}};
   if(heatmap)layout.xaxis={...layout.xaxis,...categoryTicks(columns.map(column=>column.id),breakdownCaptions,rotate?-45:0),tickvals:breakdownTicks.map(column=>column.id)};
   if(!horizontal)layout.margin!.l=heatmap?barCategoryGutter(captions,categoryFont,rowLimit):90;
   if(fixedWidth&&heatmap)layout.margin!.r=76;
@@ -80,7 +88,7 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
   const captionDepth=fixedCaptions?.depth??(rotate?rotatedCategoryDepth(axisCaptions,categoryFont):lineCount(axisCaptions)*categoryFont*1.3);
   layout.margin!.b=Math.max(100,captionDepth+55);
   if(!fixedWidth&&(exporting||heatmap||result.chart==='column')){
-   const slot=Math.max(categoryFont*9*(result.chart==='column'?pitch:1),labelSlot/columnShare);
+   const slot=Math.max(categoryFont*9*(result.chart==='column'?pitch:1),labelSlot/(customColumnSpacing?captionShare:columnShare));
    layout.width=Math.max(exporting?1300:containerWidth,(heatmap?columns.length:horizontal?0:rows.length)*slot+(layout.margin!.l??0)+100);
    if(!exporting&&layout.width<=containerWidth)delete layout.width;
   }
@@ -109,13 +117,17 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  const labelsVisible=result.appearance?.labels!=='hidden';
  const placement=labelsVisible&&supportsBarLabelPosition(result.chart)?appearance.labelPosition:'auto';
  const stacked=columns.length>0&&result.appearance?.bars==='stack';
- const inside=placement==='inside',outside=placement==='outside'&&!stacked;
+ const inside=placement==='inside'||placement==='center',outside=(placement==='outside'||placement==='callout')&&!stacked;
  const plotWidth=Math.max(1,(layout.width??containerWidth)-layout.margin!.l!-layout.margin!.r!);
- const plotHeight=Math.max(1,layout.height!-layout.margin!.t!-layout.margin!.b!);
+ const heightShare=result.chart==='column'?columnHeightShare(appearance):1;
+ const plotHeight=Math.max(1,layout.height!-layout.margin!.t!-layout.margin!.b!)*heightShare;
+ if(heightShare<1)layout.yaxis={...layout.yaxis,domain:[0,heightShare]};
+ if(horizontal&&appearance.barSpacing==='custom')layout.yaxis={...layout.yaxis,tickfont:{size:
+  Math.max(1,Math.min(categoryFont,plotHeight*rowShare/Math.max(1,rows.length)/lineCount(captions)/1.35))}};
  const extent=horizontal?plotWidth:plotHeight;
  if(horizontal||result.chart==='column')layout.bargap=gap;
  if(result.chart==='column')layout.xaxis={...layout.xaxis,domain:columnDomain(columnShare)};
- const thickness=(horizontal?plotHeight:plotWidth*(result.chart==='column'?columnShare:1))/Math.max(1,rows.length)/series.length*(1-gap);
+ const thickness=(horizontal?plotHeight*rowShare:plotWidth*(result.chart==='column'?columnShare:1))/Math.max(1,rows.length)/series.length*(1-gap);
  let minimum=0,maximum=0,padding=0;
  const prepared=series.map(column=>{
   const cells:(KoboMeasureCell&PercentageValue)[]=rows.map(row=>column.id?row.series?.find(cell=>cell.id===column.id)||{}:row);
@@ -137,7 +149,7 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
    const room=span>0?distance/span*extent*.86:0;
    padding=Math.max(padding,outsideBarLabelPadding(caption,font,horizontal)-room);
   }
-  return label;
+  return placement==='center'&&label.position!=='inside'?{...label,text:'',position:'none' as const}:label;
  })):[];
  if(padding){
   const axis=horizontal?'xaxis':'yaxis';
@@ -149,9 +161,11 @@ export function measureChartSpec(result:KoboChartPanel,language:string,exporting
  return {layout,data:prepared.map(({column,cells,values,captions},index)=>{
   const placed=insidePlacements[index];
   const colors=rows.map(row=>markColor(result,{answer:row.id,...(column.id?{breakdown:column.id}:{})},theme));
+  const valueCaptions=placed?.map(label=>label.text)??captions;
+  const valueSlot=plotWidth*columnShare/Math.max(1,rows.length)/(stacked?1:series.length);
   return {type:result.chart==='line'?'scatter':'bar',orientation:horizontal?'h':'v',name:legendName(column.label),x:horizontal?values:labels,y:horizontal?labels:values,marker:{color:colors},...positions?.[index],
-   text:placed?.map(label=>label.text)??captions,textposition:result.chart==='line'?'top center':placed?.map(label=>label.position)??(outside?'outside':'auto'),
-   ...(inside?{insidetextanchor:'end',insidetextfont:{size:placed?.map(label=>label.size),color:colors.map(labelInk)},constraintext:'inside',textangle:0}:{}),
+   text:customColumnSpacing?valueCaptions?.map(caption=>caption.length*font*.65+6>valueSlot?'':caption):valueCaptions,textposition:result.chart==='line'?'top center':placed?.map(label=>label.position)??(outside?'outside':'auto'),
+   ...(inside?{insidetextanchor:placement==='center'?'middle':'end',insidetextfont:{size:placed?.map(label=>label.size),color:colors.map(labelInk)},constraintext:'inside',textangle:0}:{}),
    ...(outside||inside?{outsidetextfont:{size:font,color:layout.font!.color},cliponaxis:false,textangle:0}:{}),
    ...(outside?{constraintext:'none'}:{}),
    customdata:rows.map((row,i)=>[cells[i].contributingCount??0,null,row.label,row.id,column.id||undefined]),hovertext:cells.map((cell,i)=>`${chartCaption(rows[i].label,42,Infinity)}<br>${text(cell)}<br>${cell.contributingCount??0} contributing records`),hovertemplate:'%{hovertext}<extra>%{fullData.name}</extra>'} as unknown as Data;

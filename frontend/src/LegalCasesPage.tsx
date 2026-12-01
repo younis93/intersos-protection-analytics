@@ -127,7 +127,10 @@ export function Cases({
   }, [query,filters,recordFilters.columnFilters]);
   useEffect(()=>{
     const controller=new AbortController();
-    const timer=window.setTimeout(()=>getLegalCaseFilters(controller.signal,filters,query).then(next=>{if(!controller.signal.aborted)setFilterOptions(next.groups)}).catch(reason=>{if(!controller.signal.aborted)setError(reason.message)}),200);
+    const load=()=>getLegalCaseFilters(controller.signal,filters,query).then(next=>{if(!controller.signal.aborted)setFilterOptions(next.groups)}).catch(reason=>{if(!controller.signal.aborted)setError(reason.message)});
+    const hasFilters=Boolean(query)||Object.values(filters).some(values=>values.length);
+    const timer=hasFilters?window.setTimeout(load,200):undefined;
+    if(!hasFilters)void load();
     return()=>{window.clearTimeout(timer);controller.abort()};
   },[filters,query,metadata.revision]);
   const activeCount = recordFilters.control.filters.length;

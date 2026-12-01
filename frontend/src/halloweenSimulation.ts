@@ -127,7 +127,7 @@ export interface HuntState {
   defeated:number;drop:(Point&{index:number})|null;nextBossAt:number;rewardPending:boolean;maxHealth:number;focus:number;
   abilities:number[];ward:number;abilityFlash:number;lastAbility:number;dashTrail?:{start:Point;end:Point};
   dodgeCooldown:number;dodgeTrail?:{start:Point;end:Point;remaining:number};
-  practice:boolean;siegeUntil:number|null;won:boolean;counterTime:number;counters:number;counterText:string;
+  practice:boolean;siegeUntil:number|null;counterTime:number;counters:number;counterText:string;
   bolts:Shot[];fallenBoss:Gravekeeper|null;fallenTime:number;
 }
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
@@ -138,7 +138,7 @@ export function createHunt(width:number,height:number):HuntState {
   return {width,height,mage:boundPoint({x:width<=900?width-55:110,y:height-(width<=900?68:165)},width,height),aim:{x:width/2,y:height/2},
     mode:'auto',ghosts:[],shots:[],score:0,time:0,manualTime:0,cooldown:0,nextId:0,
     facing:1,staffAngle:-.5,castTime:100,castRemaining:0,walkPhase:0,moving:false,dodgeCooldown:0,
-    health:3,dead:false,deathTime:0,invulnerable:1.5,hurtTime:100,spawnIn:1,boss:null,bossDefeated:false,defeated:0,drop:null,nextBossAt:60,rewardPending:false,maxHealth:3,focus:0,abilities:[],ward:0,abilityFlash:0,lastAbility:-1,practice:false,siegeUntil:null,won:false,counterTime:0,counters:0,counterText:'',bolts:[],fallenBoss:null,fallenTime:0};
+    health:3,dead:false,deathTime:0,invulnerable:1.5,hurtTime:100,spawnIn:1,boss:null,bossDefeated:false,defeated:0,drop:null,nextBossAt:60,rewardPending:false,maxHealth:3,focus:0,abilities:[],ward:0,abilityFlash:0,lastAbility:-1,practice:false,siegeUntil:null,counterTime:0,counters:0,counterText:'',bolts:[],fallenBoss:null,fallenTime:0};
 }
 export function resizeHunt(s:HuntState,width:number,height:number){
   s.width=width;s.height=height;s.mage=boundPoint(s.mage,width,height);
@@ -221,8 +221,8 @@ export function chooseUpgrade(s:HuntState,choice:Upgrade){
   else return false;
   s.rewardPending=false;
   s.nextBossAt=s.time+25;
-  s.practice=s.defeated>0&&s.defeated<BOSSES.length;
-  if(s.defeated===BOSSES.length){
+  s.practice=s.defeated%BOSS_ORDER.length!==0;
+  if(!s.practice){
     s.siegeUntil=s.time+SIEGE_SECONDS;
     s.abilities=s.abilities.map(()=>0);
     s.invulnerable=Math.max(s.invulnerable,2);
@@ -260,7 +260,7 @@ function damageBoss(s:HuntState,damage:number,onSound?:HuntSoundEvent){
 }
 
 export function useAbility(s:HuntState,index:number,direction?:Point,onSound?:HuntSoundEvent){
-  if(s.dead||s.won||s.drop||s.rewardPending||s.abilities[index]!==0)return false;
+  if(s.dead||s.drop||s.rewardPending||s.abilities[index]!==0)return false;
   const dx=direction?.x??s.aim.x-s.mage.x,dy=direction?.y??s.aim.y-s.mage.y;
   const angle=dx||dy?Math.atan2(dy,dx):s.facing===1?0:Math.PI;
   if(index===0)s.ward=4;
@@ -306,7 +306,7 @@ function segmentDistance(point:Point,start:Point,dx:number,dy:number){
 }
 
 export function dodgeMage(s:HuntState,direction:Point,onSound?:HuntSoundEvent){
-  if(s.dead||s.won||s.drop||s.rewardPending||s.dodgeCooldown>0)return false;
+  if(s.dead||s.drop||s.rewardPending||s.dodgeCooldown>0)return false;
   const start=s.mage;
   const length=Math.hypot(direction.x,direction.y)||1;
   const end=boundPoint({x:start.x+DODGE_DISTANCE*direction.x/length,y:start.y+DODGE_DISTANCE*direction.y/length},s.width,s.height);
@@ -500,10 +500,10 @@ function tyrantHazardHit(s:HuntState,boss:Gravekeeper){
 }
 
 function stepGravekeeper(s:HuntState,dt:number,previous:Point,onSound?:HuntSoundEvent):boolean{
-  if(!s.boss&&s.defeated<BOSSES.length&&s.time>=s.nextBossAt){
+  if(!s.boss&&s.siegeUntil===null&&s.time>=s.nextBossAt){
     const {width,height,mage}=s;
     const point=boundPoint({x:mage.x<width/2?width-30:30,y:mage.y<height/2?height-65:110},width,height);
-    const index=BOSS_ORDER[s.defeated];
+    const index=BOSS_ORDER[s.defeated%BOSS_ORDER.length];
     s.boss={...point,index,health:BOSSES[index].health,phase:'arrival',remaining:2,strikes:0,target:point,radius:0,followup:false,decoys:[],hitFlash:0};
     if(s.practice)s.abilities=s.abilities.map(()=>0);
     s.practice=false;
@@ -782,7 +782,6 @@ function useAutoplayAbilities(s:HuntState,exitOpen:boolean,onSound?:HuntSoundEve
 
 export function stepHunt(s:HuntState,input:HuntInput,elapsed:number,random= Math.random,onSound?:HuntSoundEvent):Point[] {
   const dt=clamp(elapsed,0,1/30),hits:Point[]=[];
-  if(s.won)return hits;
   if(s.dead){
     const previous=s.deathTime;
     s.deathTime+=dt;
@@ -827,7 +826,7 @@ export function stepHunt(s:HuntState,input:HuntInput,elapsed:number,random= Math
   s.time+=dt;s.cooldown-=dt;s.castTime+=dt;s.hurtTime+=dt;s.invulnerable=Math.max(0,s.invulnerable-dt);
   if(s.mode==='manual')s.manualTime+=dt;
   const previous={...s.mage};
-  const bossEncounter=s.defeated<BOSSES.length&&s.time>=s.nextBossAt;
+  const bossEncounter=s.siegeUntil===null&&s.time>=s.nextBossAt;
   const difficulty=s.mode==='auto'&&bossEncounter
     ?{speed:112,maxGhosts:6,spawnInterval:.65}
     :huntDifficulty(s.manualTime,s.mode);
@@ -861,7 +860,11 @@ export function stepHunt(s:HuntState,input:HuntInput,elapsed:number,random= Math
   if(s.drop)return hits;
   const exit=exitOpen?escapePoint(s):null;
   if(exit&&Math.hypot(exit.x-s.mage.x,exit.y-s.mage.y)<=28){
-    s.won=true;s.moving=false;s.shots=[];onSound?.('escape',exit);
+    s.siegeUntil=null;
+    s.nextBossAt=s.time+25;
+    s.moving=false;s.shots=[];s.ghosts=[];
+    s.invulnerable=Math.max(s.invulnerable,2);
+    onSound?.('escape',exit);
     return hits;
   }
   const positions=s.ghosts.map(g=>({x:g.x,y:g.y,id:g.id}));

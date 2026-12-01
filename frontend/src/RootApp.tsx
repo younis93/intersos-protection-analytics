@@ -1,7 +1,8 @@
 import {allowKoboDraftNavigation} from './koboDraftNavigation';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useState} from 'react';
 import Welcome from './Welcome';
 import KoboExportTray from './KoboExportTray';
+import DownloadCloseDialog from './DownloadCloseDialog';
 import {GUARDIAN_FOX_STORAGE_KEY} from './GuardianFox';
 import LegalPlatform from './LazyLegalPlatform';
 import KoboAnalysis from './LazyKoboAnalysis';
@@ -11,7 +12,6 @@ import {readStartupPage} from './startupPage';
 
 type Workspace='welcome'|'legal'|'kobo'|'custom';
 type StartupPhase='visible'|'exiting'|'hidden';
-const STARTUP_MINIMUM_MS=700;
 const STARTUP_EXIT_MS=360;
 const STARTUP_MAXIMUM_MS=8000;
 const workspaceFromUrl=():Workspace=>{const hash=window.location.hash;if(!hash||hash==='#'||hash==='#/')return 'welcome';if(hash==='#/custom'||hash.startsWith('#/custom/'))return 'custom';if(hash==='#/kobo'||hash.startsWith('#/kobo/'))return 'kobo';if(!hash.startsWith('#/legal'))window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/legal/overview`);return 'legal'};
@@ -35,7 +35,6 @@ function WorkspaceApp(){
  });
  const [startupReady,setStartupReady]=useState(false);
  const [startupPhase,setStartupPhase]=useState<StartupPhase>(()=>desktopStartup?'hidden':'visible');
- const startupBeganAt=useRef(performance.now());
  const [foxUnlocked,setFoxUnlocked]=useState(()=>{try{return localStorage.getItem(GUARDIAN_FOX_STORAGE_KEY)==='true'}catch{return false}});
  useEffect(()=>{
   const sync=(event:HashChangeEvent)=>{
@@ -51,7 +50,6 @@ function WorkspaceApp(){
  useEffect(()=>{if(desktopStartup||workspace!=='legal'||startupReady)return;const timer=window.setTimeout(()=>setStartupReady(true),STARTUP_MAXIMUM_MS);return()=>window.clearTimeout(timer)},[desktopStartup,workspace,startupReady]);
  useEffect(()=>{
   if(desktopStartup||!startupReady)return;
-  const remaining=Math.max(0,STARTUP_MINIMUM_MS-(performance.now()-startupBeganAt.current));
   let exitTimer:number|undefined;
   const revealTimer=window.setTimeout(()=>{
    if(document.querySelector('.legal-upload-overlay:not(.is-minimized)')){
@@ -63,7 +61,7 @@ function WorkspaceApp(){
     setStartupPhase('exiting');
     exitTimer=window.setTimeout(()=>setStartupPhase('hidden'),STARTUP_EXIT_MS);
    }
-  },remaining);
+  },0);
   return()=>{window.clearTimeout(revealTimer);if(exitTimer!==undefined)window.clearTimeout(exitTimer)};
  },[desktopStartup,startupReady]);
  const markStartupReady=useCallback(()=>setStartupReady(true),[]);
@@ -73,4 +71,4 @@ function WorkspaceApp(){
  return <><div className={desktopStartup?'desktop-app-content':'startup-app-content'} aria-hidden={startupPhase!=='hidden'} inert={startupPhase!=='hidden'?true:undefined}><LegalPlatform onStartupReady={markStartupReady} checkSavedSource={desktopStartup&&openedFromHome}/></div>{startupPhase!=='hidden'&&<StartupScreen phase={startupPhase}/>}</>;
 }
 
-export default function RootApp(){return <><WorkspaceApp/><KoboExportTray/></>}
+export default function RootApp(){return <><WorkspaceApp/><KoboExportTray/><DownloadCloseDialog/></>}

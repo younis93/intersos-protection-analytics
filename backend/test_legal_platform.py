@@ -909,6 +909,9 @@ def test_case_search_resolves_case_assessment_and_service_ids():
     assert {item["beneficiary"]["Case ID"] for item in store.case("B1")["cases"]}=={"B1"}
     assert {item["beneficiary"]["Case ID"] for item in store.case("A2")["cases"]}=={"B1"}
     assert {item["beneficiary"]["Case ID"] for item in store.case("S1")["cases"]}=={"B1"}
+    exact, = store.case("", case_ids=["B1"])["cases"]
+    assert exact == store.case("B1")["cases"][0]
+    assert store.case("", case_ids=["B", "A2", "S1"])["cases"] == []
 
 
 def test_case_filters_cover_connected_datasets_with_contains_semantics():
@@ -1934,6 +1937,13 @@ def test_closed_service_assessment_closure_request_groups_and_export(include_col
     assert result["total"]==6
     requested={row["assessmentId"] for row in result["rows"] if row["requestForClosedStatus"].strip().casefold()=="yes"}
     assert requested==({"C0","C1"} if include_column else set())
+    yes_title=f"{rule} (Closure requested by lawyer)"
+    no_title=f"{rule} (Closure not requested by lawyer)"
+    assert result["closureRuleCounts"]=={yes_title:len(requested),no_title:6-len(requested)}
+    only_no=load_workbook(io.BytesIO(store.review_export("assessments",selected_rules=[no_title])))
+    assert only_no.active.cell(1,1).value==no_title
+    assert len(only_no.active.tables)==1
+
     book=load_workbook(io.BytesIO(store.review_export("assessments",selected_rules=[rule])))
     assert book.sheetnames==["North Iraq"]
     sheet=book.active

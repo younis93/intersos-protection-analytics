@@ -68,6 +68,16 @@ ChartFont = Literal[
 ]
 
 
+class ChartTableOptions(BaseModel):
+    visible: bool = False
+    valueLabel: str = Field('', max_length=80)
+    hideValueLabel: bool = False
+    values: Literal['count', 'percent', 'both'] = 'count'
+    totals: bool = False
+    density: Literal['compact', 'standard'] = 'standard'
+    limit: Literal[0, 10, 20, 50] = 20
+
+
 class ChartAppearance(BaseModel):
     title: str = Field('', max_length=200)
     titleBold: bool = False
@@ -86,13 +96,20 @@ class ChartAppearance(BaseModel):
     categoryLabelLines: Literal[0, 1, 2, 3, 4, 5] = 0
     metric: Literal['auto', 'count', 'percent'] = 'auto'
     labels: Literal['auto', 'hidden', 'count', 'percent', 'both'] = 'auto'
-    labelPosition: Literal['inside', 'outside'] = 'outside'
+    labelPosition: Literal['inside', 'outside', 'center', 'callout'] = 'outside'
     zeroPercentLabels: Literal['show', 'hide'] = 'show'
     legend: Literal['auto', 'hidden', 'top', 'bottom', 'left', 'right'] = 'auto'
     legendAlign: Literal['left', 'center', 'right'] = 'left'
     legendVerticalAlign: Literal['top', 'middle', 'bottom'] = 'top'
+    barCornerRadius: int = Field(0, ge=0, le=24)
+    switchAxes: bool = False
+    chartTable: ChartTableOptions = Field(default_factory=ChartTableOptions)
     barWidth: Literal['narrow', 'medium', 'standard', 'custom'] = 'standard'
     customBarWidth: int = Field(80, ge=10, le=100)
+    barSpacing: Literal['auto', 'custom'] = 'auto'
+    customBarSpacing: int = Field(50, ge=0, le=100)
+    barHeightMode: Literal['auto', 'custom'] | None = None
+    barHeight: int = Field(100, ge=25, le=100)
     chartWidthMode: Literal['auto', 'compact', 'narrow', 'medium', 'wide', 'extra-wide', 'custom'] = 'auto'
     chartWidth: int = Field(640, ge=360, le=1600)
     answerSpacing: Literal['compact', 'standard', 'spacious'] = 'standard'

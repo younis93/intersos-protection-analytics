@@ -51,19 +51,31 @@ export function rotatedCategoryDepth(captions:string[],font:number){
  return Math.max(0,...captions.map(caption=>Array.from(caption.replace(/&(?:amp|lt|gt);/g,'&')).length))*font*.45;
 }
 
+export function automaticColumnSpacing(layout:{columnShare:number;gap:number},labels:string[],width:number,font:number,mode:Parameters<typeof categoryCaption>[3]){
+ if(labels.length<2)return layout;
+ const labelSlot=Math.max(font*3,columnLabelSlot(labels,font,mode));
+ const labelShare=labels.length*labelSlot/width;
+ const preferredShare=Math.min(1,Math.max(layout.columnShare,labelShare));
+ const occupied=preferredShare*(1-layout.gap);
+ const preferredGap=font*2;
+ const columnShare=Math.min(preferredShare,Math.max(labelShare,occupied+labels.length*preferredGap/width));
+ return {columnShare,gap:1-occupied/columnShare};
+}
+
+export function fittedColumnLabelFont(labels:string[],width:number,font:number,mode:Parameters<typeof categoryCaption>[3]){
+ const slot=Math.max(1,width)/Math.max(1,labels.length);
+ const longestWord=labels.reduce((longest,label)=>Math.max(longest,...label.split(/\s+/u).map(word=>Array.from(word).length)),1);
+ const characters=mode==='wrap'?longestWord:mode==='rotate'?8:4;
+ return Math.max(1,Math.min(font,slot/(characters*.67+1)));
+}
+
 export function fixedColumnCaptions(labels:string[],width:number,font:number,mode:Parameters<typeof categoryCaption>[3],maxLines:number){
  const slot=Math.max(1,width)/Math.max(1,labels.length);
- const wordSlot=columnLabelSlot(labels,font,mode);
- const targetSlot=Math.max(font*(mode==='rotate'?1.7:2.5),Math.min(wordSlot,width));
- const lanes=Math.max(1,Math.min(12,labels.length,Math.ceil(targetSlot/slot)));
- const laneWidth=slot*lanes;
- const characters=Math.min(32,(laneWidth-10)/(font*.67));
- const captions=labels.map(label=>categoryCaption(label,characters,maxLines,mode,false,wordSlot<=laneWidth+font*.67));
+ const characters=Math.min(32,(slot-10)/(font*.6));
+ const captions=labels.map(label=>categoryCaption(label,characters,maxLines,mode,false,true));
  const tallest=Math.max(1,...captions.map(caption=>caption.split('<br>').length));
- // Space adjacent captions onto separate rows without moving their tick or bar.
- const staggered=captions.map((caption,index)=>'<br>'.repeat(index%lanes*tallest)+caption);
- const depth=mode==='rotate'?rotatedCategoryDepth(captions,font)+(lanes-1)*font*1.3:tallest*lanes*font*1.3;
- return {captions:staggered,depth};
+ const depth=mode==='rotate'?rotatedCategoryDepth(captions,font):tallest*font*1.3;
+ return {captions,depth};
 }
 
 export const fixedSideLegendWidth=(width:number)=>Math.min(width*.35,240);

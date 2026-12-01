@@ -1,4 +1,9 @@
+import {koboThemePalette} from './koboThemeColors';
+import {undoChartStyle,type StyleChange} from './chartStyleUndo';
+import {ChartEnhancements,ChartStyleGallery,ChartStyleUndoButton,styleForChart,type StyleFormat} from './ChartEnhancements';
+import {canSwitchKoboChart} from './chartAxisSwitch';
 import {percentageBasisChange} from './koboPercentageSettings';
+import {copyChartFormat,pasteChartFormat} from './koboChartFormat';
 import KoboTitleFormatting from './KoboTitleFormatting';
 import {ruleIssue} from './koboConnectionHealth';
 import {KoboConnectionControls} from './KoboConnections';
@@ -9,7 +14,7 @@ import {readableKoboChartType} from './koboChartDensity';
 import KoboSettingsSelect from './KoboSettingsSelect';
 import ColorControl from './KoboColorControl';
 import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
-import {BarChart3,ChartColumn,ChartLine,ChevronDown,Palette,PieChart,RotateCcw,SlidersHorizontal,X} from 'lucide-react';
+import {BarChart3,ChartColumn,ChartLine,ChevronDown,ClipboardPaste,Copy,Palette,PieChart,RotateCcw,SlidersHorizontal,X} from 'lucide-react';
 import {AppSelect} from './SelectionControls';
 import {koboApi} from './koboApi';
 import {koboLabel,type KoboProject,type KoboQuestionSettings,type KoboResult,type KoboSettings} from './koboTypes';
@@ -28,20 +33,33 @@ import {useKoboCopy} from './koboClipboard';
 import {startKoboExport} from './koboExportManager';
 import './koboCustomize.css';
 
+let copiedChartFormat:ReturnType<typeof copyChartFormat>|undefined;
+
 const Chart=lazy(()=>import('./KoboChart'));
-type Section='values'|'chart'|'appearance'|'breakdowns'|'colors';
+type Section='values'|'chart'|'appearance'|'breakdowns'|'colors'|'styles';
 export default function KoboCustomize({result,project,settings,onApply,onClose,onExcel}:{result:KoboResult;project:KoboProject;settings:KoboSettings;onApply:(draft:KoboQuestionSettings)=>void;onClose:()=>void;onExcel:(settings:KoboSettings)=>Promise<void>}){
  const dialog=useRef<HTMLDialogElement>(null),chartHost=useRef<HTMLDivElement>(null),base=useRef(settings),initial=useRef(customizeDraft(result,settings)),original=useRef(result);
  const clipboard=useKoboCopy();
+ const appearanceTab=useRef<HTMLButtonElement>(null);
+ const [formatMenu,setFormatMenu]=useState<{left:number;top:number}|null>(null),[formatNotice,setFormatNotice]=useState('');
  const[exportError,setExportError]=useState('');
  const[draft,setDraft]=useState(()=>initial.current),[section,setSection]=useState<Section>(result.connectionEditor?'values':'appearance'),[mobilePane,setMobilePane]=useState<'settings'|'preview'>('settings');
+ const [styleChange,setStyleChange]=useState<StyleChange<KoboQuestionSettings>|null>(null);
+ const undoStyle=()=>{
+  if(!styleChange)return;
+  const next=undoChartStyle(styleChange,draft);
+  setDraft(next);
+  setSelectedPalette(next.palette??'');
+  setStyleChange(null);
+ };
  const refreshInitial=useRef(!!(initial.current.answerFilters?.length||result.answerFilterSummary));
  const[preview,setPreview]=useState(()=>({key:refreshInitial.current?'':calculationKey(initial.current),result})),[busy,setBusy]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0);
  const[colorLimit,setColorLimit]=useState(20),[selectedPalette,setSelectedPalette]=useState(initial.current.palette||'');
  const[customTopN,setCustomTopN]=useState(()=>!!initial.current.chartTopN&&![5,10,20].includes(initial.current.chartTopN));
  const[answerFilterOpen,setAnswerFilterOpen]=useState(()=>!!initial.current.answerFilters?.length);
  const answerBasis=answerFilterOpen&&(!draft.calculation||draft.calculation.operation==='count');
- const key=calculationKey(draft),initialKey=calculationKey(initial.current),pending=busy||preview.key!==key;
+ const missingValueColumn=!!draft.calculation&&draft.calculation.operation!=='count'&&!draft.calculation.field;
+ const key=calculationKey(draft),initialKey=calculationKey(initial.current),pending=!missingValueColumn&&(busy||preview.key!==key);
  const draftSettings=()=>({...base.current,questions:{...base.current.questions,[result.id]:draft}});
  const patch=(change:Partial<KoboQuestionSettings>)=>setDraft(current=>({...current,...change,...(change.answerSort!==undefined&&change.answerSort!==current.answerSort?{pivotSort:null}:{}),...(change.breakdowns!==undefined?{pointColors:{}}:{})}));
  const changeCalculation=(operation:NonNullable<KoboQuestionSettings['calculation']>['operation'])=>{
@@ -53,19 +71,27 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
 
  useEffect(()=>{const node=dialog.current;node?.showModal();return()=>node?.close()},[]);
  useEffect(()=>{
+  if(missingValueColumn){setBusy(false);setError('');return}
   if(key===initialKey&&!refreshInitial.current){setPreview({key,result:original.current});setBusy(false);setError('');return}
   const controller=new AbortController();setBusy(true);setError('');
   const timer=setTimeout(()=>{
    void koboApi.previewQuestion(project.id,draftSettings(),result.id,controller.signal).then(value=>{if(!controller.signal.aborted)setPreview({key,result:value})}).catch(issue=>{if(!controller.signal.aborted)setError(issue instanceof Error?issue.message:String(issue))}).finally(()=>{if(!controller.signal.aborted)setBusy(false)});
   },250);
   return()=>{clearTimeout(timer);controller.abort()};
- },[key,initialKey,project.id,result.id,retry]);
+ },[key,initialKey,project.id,result.id,retry,missingValueColumn]);
+ const [stylePreview,setStylePreview]=useState<StyleFormat|null>(null);
+ const previewingStyle=section==='styles'&&!!stylePreview;
+ const previewSettings=useMemo(()=>{
+  if(!previewingStyle||!stylePreview)return draft;
+  const format=styleForChart(stylePreview,draft.appearance??{});
+  return {...draft,appearance:format.appearance,palette:koboPalettes.find(item=>item.name===format.palette)?.name??null,allBarsColor:null};
+ },[draft,previewingStyle,stylePreview]);
  const shown=useMemo(()=>{
   const chart=preview.result.answerFilterSummary?preview.result.chart:draft.chart||preview.result.chart;
-  const appearance=draft.appearance;
-  const colors=resolveKoboColors({...preview.result,chart,appearance},draft.palette,draft.colors);
+  const appearance=previewSettings.appearance;
+  const colors=resolveKoboColors({...preview.result,chart,appearance},previewSettings.palette,draft.colors);
   return resultWithPivotColumns({...preview.result,chart,appearance,colors,pointColors:draft.pointColors||{},breakdownDisplay:draft.breakdownDisplay},draft,settings.language);
- },[preview.result,draft,settings.language]);
+ },[preview.result,draft,previewSettings,settings.language]);
  const breakdowns=draft.breakdowns||[];
  const answerSources=project.form.questions.filter(question=>question.repeat===result.repeat&&['category','multiple'].includes(question.kind)&&question.choices.length);
  const shareQuestion=answerSources.find(question=>question.id===draft.answerShareQuestion);
@@ -88,19 +114,42 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
  const suggestedBarsColor=shown.colors[firstColorId]||defaultKoboColor(shown,firstColorId);
  const changeBreakdown=(index:number,value:string)=>{
   const next=[...breakdowns];if(value)next[index]=value;else next.splice(index,1);
-  patch({breakdown:'',breakdowns:next.filter(Boolean),pivotColumnSort:null,hiddenPivotColumns:[],...((next.some(Boolean)&&['pie','donut'].includes(draft.chart||''))||(!next.some(Boolean)&&draft.chart==='heatmap')?{chart:'bar' as const}:{})});
+  const activeBreakdowns=next.filter(Boolean);
+  patch({breakdown:'',breakdowns:activeBreakdowns,percentageGroupLevel:Math.min(draft.percentageGroupLevel||1,Math.max(1,activeBreakdowns.length)),pivotColumnSort:null,hiddenPivotColumns:[],...((next.some(Boolean)&&['pie','donut'].includes(draft.chart||''))||(!next.some(Boolean)&&draft.chart==='heatmap')?{chart:'bar' as const}:{})});
  };
  const dirty=JSON.stringify(draft)!==JSON.stringify(initial.current);
  const invalidBase=!!shown.respondentBasis?.issue||(draft.connectionSource==='manual'&&(!draft.connectionRules||!!ruleIssue(draft.connectionRules,project.form.questions.filter(q=>q.id!==result.id&&(!q.repeat||q.repeat===result.repeat||result.repeat.startsWith(q.repeat+'/'))))));
- const invalid=invalidBase;
- const apply=()=>{if(!pending&&!error&&!invalid&&dirty)onApply(draft)};
+ const invalid=missingValueColumn||invalidBase;
+ const apply=()=>{if(!pending&&!error&&!invalid&&dirty&&!previewingStyle)onApply(draft)};
  const text=(en:string,ar:string)=>settings.language==='ar'?ar:en;
- const invalidReason=text('Complete the connection conditions and select a valid percentage base.','أكمل شروط الارتباط واختر قاعدة نسبة صالحة.');
+ const chooseValueColumn=text('Choose a value column to update the preview.','اختر عمود القيمة لتحديث المعاينة.');
+ const invalidReason=missingValueColumn?chooseValueColumn:text('Complete the connection conditions and select a valid percentage base.','أكمل شروط الارتباط واختر قاعدة نسبة صالحة.');
+ const openFormatMenu=(x:number,y:number)=>{
+  const bounds=dialog.current?.getBoundingClientRect();
+  if(!bounds)return;
+  setFormatMenu({left:Math.max(8,Math.min(x-bounds.left,bounds.width-222)),top:Math.max(8,Math.min(y-bounds.top,bounds.height-144))});
+ };
+ const closeFormatMenu=()=>{setFormatMenu(null);appearanceTab.current?.focus()};
+ const copyFormat=()=>{
+  copiedChartFormat=copyChartFormat(draft,shown);
+  setFormatNotice(text('Chart format copied.','تم نسخ تنسيق الرسم البياني.'));
+  closeFormatMenu();
+ };
+ const pasteFormat=(includeColors:boolean)=>{
+  if(!copiedChartFormat)return;
+  const changes=pasteChartFormat(copiedChartFormat,draft,shown,includeColors);
+  patch(changes);
+  if(includeColors)setSelectedPalette(changes.palette??'');
+  setSection('appearance');
+  setFormatNotice(text('Format pasted into the preview.','تم لصق التنسيق في المعاينة.'));
+  closeFormatMenu();
+ };
  const calculationHints:Record<string,string>={count:text('Counts responses for each answer.','يحسب الاستجابات لكل إجابة.'),sum:text('Adds values from the selected column.','يجمع قيم العمود المحدد.'),average:text('Shows the average of values in the selected column.','يعرض متوسط قيم العمود المحدد.'),median:text('Shows the middle value in the selected column.','يعرض القيمة الوسطى في العمود المحدد.'),unique:text('Counts distinct nonblank values in the selected column. Text matching ignores letter case.','يحسب القيم الفريدة غير الفارغة في العمود المحدد. لا تميز مطابقة النص حالة الأحرف.')};
  const calculationHint=calculationHints[draft.calculation?.operation||'count'];
  useEffect(()=>{if(result.connectionEditor&&section==='values'){const frame=requestAnimationFrame(()=>dialog.current?.querySelector<HTMLElement>('[data-connection-section]')?.scrollIntoView({block:'start'}));return()=>cancelAnimationFrame(frame)}},[result.connectionEditor,section]);
- const {requestClose,confirmation}=useKoboUnsavedChanges({dirty,canSave:dirty&&!pending&&!error&&!invalid,onSave:apply,onClose,reason:invalid?invalidReason:pending?'Wait for the preview to finish updating.':error?'Resolve the preview error before saving.':''});
- return <><dialog ref={dialog} className="kobo-dialog glass kobo-customize" aria-label={`Customize ${result.name}`} dir="ltr" onCancel={event=>{event.preventDefault();requestClose()}}>
+ const {requestClose,confirmation}=useKoboUnsavedChanges({dirty,canSave:dirty&&!pending&&!error&&!invalid&&!previewingStyle,onSave:apply,onClose,reason:invalid?invalidReason:pending?'Wait for the preview to finish updating.':error?'Resolve the preview error before saving.':''});
+ return <><dialog ref={dialog} className="kobo-dialog glass kobo-customize" aria-label={`Customize ${result.name}`} dir="ltr" onCancel={event=>{event.preventDefault();if(formatMenu)closeFormatMenu();else requestClose()}}
+  onPointerDown={event=>{if(formatMenu&&!(event.target as HTMLElement).closest('.kobo-format-menu'))setFormatMenu(null)}}>
   <header>
    <div>
     <span className="eyebrow">CUSTOMIZE QUESTION · {result.name}</span><h2 dir="auto">{result.label}</h2><p>Answered: <strong>{shown.denominator}</strong> · Missing: {shown.missing} · Changes stay in preview until applied.</p>
@@ -110,27 +159,40 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
   <div className="kobo-customize-mobile-tabs" role="tablist" aria-label="Customization view">{(['settings','preview'] as const).map(pane=><button type="button" role="tab" id={`kobo-customize-${pane}-tab`} aria-controls={`kobo-customize-${pane}`} aria-selected={mobilePane===pane} tabIndex={mobilePane===pane?0:-1} key={pane} onClick={()=>setMobilePane(pane)} onKeyDown={event=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){event.preventDefault();const next=event.key==='Home'?'settings':event.key==='End'?'preview':pane==='settings'?'preview':'settings';setMobilePane(next);document.getElementById(`kobo-customize-${next}-tab`)?.focus()}}}>{pane==='settings'?'Settings':'Preview'}</button>)}</div>
   <div className={`kobo-customize-body pane-${mobilePane}`}>
    <section id="kobo-customize-settings" className="kobo-customize-settings" aria-label="Question settings">
-    <nav className="kobo-customize-tabs" aria-label="Customize sections">{([{id:'values',label:text('Values & connections','القيم والارتباطات'),Icon:SlidersHorizontal},{id:'chart',label:'Chart',Icon:BarChart3},{id:'appearance',label:'Appearance',Icon:SlidersHorizontal},{id:'breakdowns',label:'Breakdowns',Icon:SlidersHorizontal},{id:'colors',label:'Colors',Icon:Palette}] as const).map(tab=><button type="button" key={tab.id} aria-pressed={section===tab.id} onClick={()=>setSection(tab.id)}><tab.Icon aria-hidden="true"/>{tab.label}</button>)}</nav>
-    <div hidden={section!=='values'} className="kobo-customize-section kobo-values-section" dir={settings.language==='ar'?'rtl':'ltr'}><h3>{text('Values, calculations & connections','القيم والحسابات والارتباطات')}</h3>
-     <section className="kobo-values-card" aria-label={text('Percentages','النسب المئوية')}><header><h4>{text('Percentages','النسب المئوية')}</h4></header><AppSelect label={text('Percentage basis','قاعدة النسبة')} value={answerBasis?'answer-filter':draft.percentageMode||'legacy-respondents'} disabled={!!draft.calculation&&!['count','sum'].includes(draft.calculation.operation)} options={[...(!draft.calculation||draft.calculation.operation==='count'?[['answer-filter',text('% matching selected answers','نسبة مطابقة الإجابات المحددة')] as [string,string]]:[]),["grand-total",text("% of Grand Total","٪ من الإجمالي العام")],["column-total",text("% of Column Total","٪ من إجمالي العمود")],["row-total",text("% of Row Total","٪ من إجمالي الصف")],["breakdown-group",text("% within breakdown group","٪ ضمن مجموعة التقسيم")],["legacy-respondents",text("% of Respondents","٪ من المستجيبين")],...(draft.percentageMode==='visible-selections'||(!draft.calculation||draft.calculation.operation==='count')&&hasPercentageConnection(result,draft)&&['category','multiple','text'].includes(result.kind)?[["visible-selections",draft.additiveAnswerScope==='all'?text("% of all selections","٪ من جميع الاختيارات"):text("% of visible selections","٪ من الاختيارات الظاهرة")] as [string,string]]:[])]} onChange={value=>{
+    <nav className="kobo-customize-tabs" aria-label="Customize sections">{([{id:'values',label:text('Values & connections','القيم والارتباطات'),Icon:SlidersHorizontal},{id:'chart',label:'Chart',Icon:BarChart3},{id:'appearance',label:'Appearance',Icon:SlidersHorizontal},{id:'breakdowns',label:'Breakdowns',Icon:SlidersHorizontal},{id:'colors',label:'Colors',Icon:Palette},{id:'styles',label:'Styles',Icon:Palette}] as const).map(tab=><button type="button" key={tab.id} aria-pressed={section===tab.id} onClick={()=>setSection(tab.id)}
+     {...(tab.id==='appearance'?{ref:appearanceTab,'aria-haspopup':'menu' as const,'aria-expanded':!!formatMenu,
+      onContextMenu:(event:React.MouseEvent<HTMLButtonElement>)=>{event.preventDefault();openFormatMenu(event.clientX,event.clientY)},
+      onKeyDown:(event:React.KeyboardEvent<HTMLButtonElement>)=>{if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){
+       event.preventDefault();const bounds=event.currentTarget.getBoundingClientRect();openFormatMenu(bounds.left,bounds.bottom);
+      }}}:{})}><tab.Icon aria-hidden="true"/>{tab.label}</button>)}</nav>
+    <div hidden={section!=='values'} className="kobo-customize-section kobo-values-section" dir={settings.language==='ar'?'rtl':'ltr'}><h3 className="sr-only">{text('Values & connections','القيم والارتباطات')}</h3>
+     <section className="kobo-values-card" aria-label={text('Calculation','الحساب')}><header><h4>{text('Calculation','الحساب')}</h4></header>
+      <AppSelect label={text('Calculation','الحساب')} value={draft.calculation?.operation||'count'} options={[["count",text("Count","العدد")],["unique",text("Unique count","العدد الفريد")],["sum",text("Sum","المجموع")],["average",text("Average","المتوسط")],["median",text("Median","الوسيط")]]} onChange={operation=>changeCalculation(operation as NonNullable<KoboQuestionSettings['calculation']>['operation'])}/>
+      <p className="kobo-values-hint">{calculationHint}</p>
+      {draft.calculation&&draft.calculation.operation!=='count'&&<><AppSelect label={text('Value column','عمود القيمة')} searchable value={draft.calculation.field} options={[["",text("Choose a value column","اختر عمود القيمة")],...project.form.questions.filter(field=>field.kind!=='multiple'&&(draft.calculation!.operation==='unique'||field.kind==='number')&&(!field.repeat||field.repeat===result.repeat||result.repeat.startsWith(field.repeat+'/'))).map(field=>[field.id,koboLabel(field,settings.language)] as [string,string])]} onChange={field=>patch({calculation:{...draft.calculation!,field}})}/><label className="kobo-field">{text('Decimal places','المنازل العشرية')}<input aria-label={text('Calculation decimal places','المنازل العشرية للحساب')} type="number" min={0} max={6} value={draft.calculation.decimals} disabled={draft.calculation.operation==='unique'} onChange={event=>patch({calculation:{...draft.calculation!,decimals:Math.max(0,Math.min(6,Number(event.target.value)||0))}})}/></label><p className="kobo-values-hint">{text('Blank values are excluded. Click a result to inspect its contributing records.','تُستبعد القيم الفارغة. انقر على النتيجة للاطلاع على السجلات المساهمة.')}</p></>}
+     </section>
+     <section className="kobo-values-card" aria-label={text('Percentages','النسب المئوية')}><header><h4>{text('Percentages','النسب المئوية')}</h4></header>
+      <AppSelect label={text('Percentage basis','قاعدة النسبة')} value={answerBasis?'answer-filter':draft.percentageMode||'legacy-respondents'} disabled={!!draft.calculation&&!['count','sum'].includes(draft.calculation.operation)} options={[...(!draft.calculation||draft.calculation.operation==='count'?[['answer-filter',text('% matching selected answers','نسبة مطابقة الإجابات المحددة')] as [string,string]]:[]),["grand-total",text("% of Grand Total","٪ من الإجمالي العام")],["column-total",text("% of Column Total","٪ من إجمالي العمود")],["row-total",text("% of Row Total","٪ من إجمالي الصف")],["breakdown-group",text("% within breakdown group","٪ ضمن مجموعة التقسيم")],["legacy-respondents",text("% of Respondents","٪ من المستجيبين")],...(draft.percentageMode==='visible-selections'||(!draft.calculation||draft.calculation.operation==='count')&&hasPercentageConnection(result,draft)&&['category','multiple','text'].includes(result.kind)?[["visible-selections",draft.additiveAnswerScope==='all'?text("% of all selections","٪ من جميع الاختيارات"):text("% of visible selections","٪ من الاختيارات الظاهرة")] as [string,string]]:[])]} onChange={value=>{
        setAnswerFilterOpen(value==='answer-filter');
        if(value!=='answer-filter')patch({...percentageBasisChange(value as NonNullable<KoboQuestionSettings['percentageMode']>),answerFilters:[]});
-      }}/>{!answerBasis&&draft.percentageMode==='breakdown-group'&&<><AppSelect label={text('Percentage group level','مستوى مجموعة النسبة')} value={String(draft.percentageGroupLevel||1)} options={Array.from({length:Math.max(1,breakdowns.length)},(_,i)=>[String(i+1),`Level ${i+1}${project.form.questions.find(q=>q.id===breakdowns[i])?' - '+koboLabel(project.form.questions.find(q=>q.id===breakdowns[i])!,settings.language):''}`] as [string,string])} onChange={value=>patch({percentageGroupLevel:Number(value)})}/><p>{text('Each group at the selected breakdown level totals 100%. Without breakdowns, Grand Total applies.','يبلغ مجموع كل مجموعة في مستوى التقسيم المحدد 100٪. بدون تقسيم، يُستخدم الإجمالي العام.')}</p></>}<p>{answerBasis?text('Uses eligible responses before the selected answers are applied.','يستخدم الاستجابات المؤهلة قبل تطبيق الإجابات المحددة.'):draft.calculation&&!['count','sum'].includes(draft.calculation.operation)?text('Percentages are available with Count or Sum.','النسب المئوية متاحة مع العدد أو المجموع.'):draft.percentageMode==='legacy-respondents'?text('Percentages use the number of respondents who answered this question.','تستخدم النسب عدد المستجيبين الذين أجابوا عن هذا السؤال.'):draft.percentageMode==='visible-selections'&&draft.additiveAnswerScope==='all'?text('Each answer uses the total selections, including hidden answers.','تُحسب كل إجابة كنسبة من جميع الاختيارات بما فيها المخفية.'):draft.percentageMode==='visible-selections'?text('Each visible answer is divided by the total number of visible selections.','يُقسم عدد اختيارات كل إجابة ظاهرة على إجمالي الاختيارات الظاهرة.'):text('Percentages use answer selections. Multiple-choice responses can contribute to several answers.','تستخدم النسب اختيارات الإجابات. يمكن أن تساهم الاستجابة متعددة الاختيارات في عدة إجابات.')}</p>{answerBasis&&<AnswerFilterPicker settings={draft} project={project} language={settings.language} repeat={result.repeat}
-      onChange={(rules,moved)=>setDraft(current=>answerFilterSettings(current,rules,moved))}/>}
+      }}/>{!answerBasis&&draft.percentageMode==='breakdown-group'&&<><AppSelect label={text('Percentage group level','مستوى مجموعة النسبة')} value={String(draft.percentageGroupLevel||1)} options={Array.from({length:Math.max(1,breakdowns.length)},(_,i)=>[String(i+1),`Level ${i+1}${project.form.questions.find(q=>q.id===breakdowns[i])?' - '+koboLabel(project.form.questions.find(q=>q.id===breakdowns[i])!,settings.language):''}`] as [string,string])} onChange={value=>patch({percentageGroupLevel:Number(value)})}/><p>{text('Each group at the selected breakdown level totals 100%. Without breakdowns, Grand Total applies.','يبلغ مجموع كل مجموعة في مستوى التقسيم المحدد 100٪. بدون تقسيم، يُستخدم الإجمالي العام.')}</p></>}<p>{answerBasis?text('Uses eligible responses before the selected answers are applied.','يستخدم الاستجابات المؤهلة قبل تطبيق الإجابات المحددة.'):draft.calculation&&!['count','sum'].includes(draft.calculation.operation)?text('Percentages are available with Count or Sum.','النسب المئوية متاحة مع العدد أو المجموع.'):draft.percentageMode==='legacy-respondents'?text('Percentages use the number of respondents who answered this question.','تستخدم النسب عدد المستجيبين الذين أجابوا عن هذا السؤال.'):draft.percentageMode==='visible-selections'&&draft.additiveAnswerScope==='all'?text('Each answer uses the total selections, including hidden answers.','تُحسب كل إجابة كنسبة من جميع الاختيارات بما فيها المخفية.'):draft.percentageMode==='visible-selections'?text('Each visible answer is divided by the total number of visible selections.','يُقسم عدد اختيارات كل إجابة ظاهرة على إجمالي الاختيارات الظاهرة.'):text('Percentages use answer selections. Multiple-choice responses can contribute to several answers.','تستخدم النسب اختيارات الإجابات. يمكن أن تساهم الاستجابة متعددة الاختيارات في عدة إجابات.')}</p>{answerBasis&&<section className="kobo-percentage-group" aria-label={text('Matching selected answers','مطابقة الإجابات المحددة')}>
+       <h5>{text('Matching selected answers','مطابقة الإجابات المحددة')}</h5>
+       <AnswerFilterPicker settings={draft} project={project} language={settings.language} repeat={result.repeat}
+      onChange={(rules,moved)=>setDraft(current=>answerFilterSettings(current,rules,moved))}/>
       {answerBasis&&!!draft.answerFilters?.length&&<div aria-live="polite">
        {error?<p>{text('Percentage preview unavailable.','معاينة النسبة المئوية غير متاحة.')} <button className="soft" type="button"
         onClick={()=>setRetry(current=>current+1)}>{text('Retry','إعادة المحاولة')}</button></p>:
         pending?<p>{text('Updating percentage…','جارٍ تحديث النسبة المئوية…')}</p>:<KoboAnswerShare result={shown} language={settings.language}/>}
       </div>}
-     </section>
-     <KoboConnectionControls section="percentages" result={shown} project={project} value={draft} language={settings.language} onChange={patch}/>
-     {!answerBasis&&draft.answerShareQuestion&&draft.answerShareAnswer&&<section className="kobo-values-card" aria-label={text('Selected answer percentage','نسبة الإجابة المختارة')}>
-      <header><h4>{text('Selected answer percentage','نسبة الإجابة المختارة')}</h4></header>
+      </section>}
+      <KoboConnectionControls section="percentages" result={shown} project={project} value={draft} language={settings.language} onChange={patch}/>
+     {!answerBasis&&draft.answerShareQuestion&&draft.answerShareAnswer&&<section className="kobo-percentage-group" aria-label={text('Selected answer percentage','نسبة الإجابة المختارة')}>
+      <h5>{text('Selected answer percentage','نسبة الإجابة المختارة')}</h5>
       <button type="button" className="soft" onClick={()=>patch({answerShareAnswer:'',...(!draft.answerStackMode?{answerShareQuestion:''}:{})})}>
        {text('Clear percentage summary','مسح ملخص النسبة')}
       </button>
-     </section>}
-     <section className="kobo-values-card" aria-label={text('Calculation','الحساب')}><header><h4>{text('Calculation','الحساب')}</h4></header><AppSelect label={text('Calculation','الحساب')} value={draft.calculation?.operation||'count'} options={[["count",text("Count","العدد")],["unique",text("Unique count","العدد الفريد")],["sum",text("Sum","المجموع")],["average",text("Average","المتوسط")],["median",text("Median","الوسيط")]]} onChange={operation=>changeCalculation(operation as NonNullable<KoboQuestionSettings['calculation']>['operation'])}/>{draft.calculation&&draft.calculation.operation!=='count'&&<><AppSelect label={text('Value column','عمود القيمة')} searchable value={draft.calculation.field} options={[["",text("Choose a value column","اختر عمود القيمة")],...project.form.questions.filter(field=>field.kind!=='multiple'&&(draft.calculation!.operation==='unique'||field.kind==='number')&&(!field.repeat||field.repeat===result.repeat||result.repeat.startsWith(field.repeat+'/'))).map(field=>[field.id,koboLabel(field,settings.language)] as [string,string])]} onChange={field=>patch({calculation:{...draft.calculation!,field}})}/><label className="kobo-field">{text('Decimal places','المنازل العشرية')}<input aria-label={text('Calculation decimal places','المنازل العشرية للحساب')} type="number" min={0} max={6} value={draft.calculation.decimals} disabled={draft.calculation.operation==='unique'} onChange={event=>patch({calculation:{...draft.calculation!,decimals:Math.max(0,Math.min(6,Number(event.target.value)||0))}})}/></label><p className="kobo-values-hint">{text('Blank values are excluded. Click a result to inspect its contributing records.','تُستبعد القيم الفارغة. انقر على النتيجة للاطلاع على السجلات المساهمة.')}</p></>}<p className="kobo-values-hint">{calculationHint}</p></section>
+      </section>}
+     </section>
      <KoboConnectionControls section="connection" result={shown} project={project} value={draft} language={settings.language} onChange={patch}/>
     </div>
     <div hidden={section!=='chart'} className="kobo-customize-section">
@@ -207,7 +269,18 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
        </label>
        <KoboTitleFormatting value={draft.appearance} language={settings.language} onChange={appearance=>patch({appearance})}/>
       </div>}/>
+     <ChartEnhancements value={draft.appearance} onChange={appearance=>patch({appearance})}
+       bars={['bar','column','histogram'].includes(shown.chart)} canSwitch={canSwitchKoboChart(shown)} hasBreakdown={breakdowns.length>0}/>
     </div>
+    <div hidden={section!=='styles'} className="kobo-customize-section"><ChartStyleGallery
+     value={{appearance:draft.appearance??{},palette:draft.palette??undefined}} defaultColors={koboThemePalette()} onPreview={setStylePreview} onApply={(format,isDefault)=>{
+      const preset=koboPalettes.find(item=>item.name===format.palette);
+      const next={...draft,appearance:format.appearance,palette:preset?.name??null,allBarsColor:null,
+       ...(isDefault?{colors:{},pointColors:{}}:{})};
+      setStyleChange({before:draft,after:next});
+      setDraft(next);
+      setSelectedPalette(preset?.name??'');
+     }}/></div>
     <div hidden={section!=='breakdowns'} className="kobo-customize-section"><h3>Pivot breakdowns</h3><p>Choose up to three levels. Each level groups columns within the previous one.</p><div className="kobo-customize-breakdowns">{[0,1,2].map(index=><div key={index}><span>{index+1}</span><AppSelect label={`Breakdown ${index+1}`} searchable disabled={index>breakdowns.length} value={breakdowns[index]||''} options={[["",index===0?'No breakdown':'None'],...fields.filter(question=>question.id===breakdowns[index]||!breakdowns.includes(question.id)).map(question=>[question.id,koboLabel(question,settings.language)] as [string,string])]} onChange={value=>changeBreakdown(index,value)}/><button type="button" className="soft" disabled={!breakdowns[index]} aria-label={`Remove breakdown ${index+1}`} onClick={()=>changeBreakdown(index,'')}><X/></button></div>)}</div>
     </div>
     <div hidden={section!=='colors'} className="kobo-customize-section">
@@ -227,12 +300,12 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
     <div className="kobo-preview-heading">
      <div><span className="eyebrow">LIVE PREVIEW</span><h3 dir="auto">{result.label}</h3></div>
      <div className="kobo-preview-actions">
-      <span role="status">{error?'Preview unavailable':pending?'Updating preview…':'Preview only'}</span>
+      <span role="status">{missingValueColumn?chooseValueColumn:error?'Preview unavailable':pending?'Updating preview…':'Preview only'}</span>
       <div className="kobo-preview-export-controls">
        {tableValuesAvailable&&<KoboValueSelector settings={draft} language={settings.language} question={result.name}
         onChange={display=>setDraft(current=>withValueDisplay(current,display))}/>}
-      <KoboQuestionExport chartHost={chartHost} result={shown} language={settings.language} colorSettings={draft}
-       disabled={pending||!!error||invalid} chartDisabled={!!shown.pivotHasHiddenColumns&&!shown.breakdowns.length}
+      <KoboQuestionExport chartHost={chartHost} result={shown} language={settings.language} colorSettings={previewSettings}
+       disabled={pending||!!error||invalid||previewingStyle} chartDisabled={!!shown.pivotHasHiddenColumns&&!shown.breakdowns.length}
        pageOnly excelTitle="Pivot Excel" copyAction={clipboard.copyAction}
        onPdf={()=>{startKoboExport({projectId:project.id,projectName:project.name,settings:draftSettings(),format:'pdf',question:result.id})}}
        onExcel={()=>onExcel(draftSettings())} onError={setExportError}/>
@@ -242,14 +315,29 @@ export default function KoboCustomize({result,project,settings,onApply,onClose,o
     {exportError&&<div className="kobo-preview-error" role="alert"><p>{exportError}</p><button type="button" className="soft" onClick={()=>setExportError('')}>Dismiss export error</button></div>}
     {error&&<div className="kobo-preview-error" role="alert"><p>{error}</p><button type="button" className="soft" onClick={()=>setRetry(current=>current+1)}>Retry preview</button></div>}
     {shown?.chart==='line'&&shown.trend?.periods.length===1&&shown.trend.unit!=='day'&&!pending&&!error&&<button type="button" className="soft" onClick={()=>patch({trendUnit:'day'})}>{settings.language==='ar'?'التجميع حسب اليوم':'Group by day'}</button>}
-    {!pending&&!error&&<div className={section==='values'&&answerBasis?'kobo-preview-share-in-settings':undefined}><KoboAnswerShare result={shown} language={settings.language}/></div>}
-    <KoboRendering enabled={false}><div ref={chartHost} className="kobo-customize-preview-chart"><Suspense fallback={<p role="status">Loading preview…</p>}><Chart result={shown} language={settings.language} colorSettings={draft}/></Suspense></div></KoboRendering>
-    <details className="kobo-customize-table" open><summary>Table preview <ChevronDown aria-hidden="true"/></summary>
+    {!missingValueColumn&&!pending&&!error&&<div className={section==='values'&&answerBasis?'kobo-preview-share-in-settings':undefined}><KoboAnswerShare result={shown} language={settings.language}/></div>}
+    <KoboRendering enabled={false}><div ref={chartHost} className="kobo-customize-preview-chart"><Suspense fallback={<p role="status">Loading preview…</p>}><Chart result={shown} language={settings.language} colorSettings={previewSettings}/></Suspense></div></KoboRendering>
+    {!shown.appearance?.chartTable?.visible&&<details className="kobo-customize-table" open><summary>Table preview <ChevronDown aria-hidden="true"/></summary>
      <KoboPivotTable showCopyButton={false} result={shown} language={settings.language} limit={30} display={draft.breakdownDisplay||'both'}/>{shown.rows.length>30&&<p>First 30 answers shown. Totals include every answer.</p>}
-    </details>
+    </details>}
    </section>
   </div>
-  <footer className="kobo-dialog-actions"><p role="status">{invalid?invalidReason:error?'Resolve the preview error before applying.':pending?'Updating question preview…':dirty?'Changes have not been applied.':'Your current question settings.'}</p><div className="kobo-dialog-action-buttons"><button type="button" className="soft" onClick={requestClose}>Cancel</button><button type="button" className="primary" disabled={!dirty||pending||!!error||invalid} onClick={apply}>Apply changes</button></div></footer>
+  {formatMenu&&<div className="kobo-format-menu" role="menu" aria-label={text('Chart format','تنسيق الرسم البياني')} style={formatMenu}
+   dir={settings.language==='ar'?'rtl':'ltr'} tabIndex={-1} ref={node=>{if(node&&!node.contains(document.activeElement))(node.querySelector('button:not(:disabled)') as HTMLButtonElement|null ?? node).focus()}}
+   onKeyDown={event=>{
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeFormatMenu()}
+    if(event.key==='Tab'){setFormatMenu(null);appearanceTab.current?.focus()}
+    if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){
+     event.preventDefault();const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+     const index=items.indexOf(document.activeElement as HTMLButtonElement);
+     items[event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowUp'?-1:1)+items.length)%items.length]?.focus();
+    }
+   }}>
+   <button type="button" role="menuitem" tabIndex={-1} disabled={pending} onClick={copyFormat}><Copy aria-hidden="true"/>{text('Copy format','نسخ التنسيق')}</button>
+   <button type="button" role="menuitem" tabIndex={-1} disabled={pending||!copiedChartFormat} onClick={()=>pasteFormat(true)}><ClipboardPaste aria-hidden="true"/>{text('Paste format with colors','لصق التنسيق بالألوان')}</button>
+   <button type="button" role="menuitem" tabIndex={-1} disabled={pending||!copiedChartFormat} onClick={()=>pasteFormat(false)}><ClipboardPaste aria-hidden="true"/>{text('Paste format without colors','لصق التنسيق بدون ألوان')}</button>
+  </div>}
+  <footer className="kobo-dialog-actions"><div className="chart-style-preview-status"><p role="status">{formatNotice&&<>{formatNotice} </>}{invalid?invalidReason:error?'Resolve the preview error before applying.':pending?'Updating question preview…':previewingStyle?'Style preview. Save or cancel the style to return to question settings.':dirty?'Changes have not been applied.':'Your current question settings.'}</p>{styleChange&&<ChartStyleUndoButton onUndo={undoStyle}/>}</div><div className="kobo-dialog-action-buttons"><button type="button" className="soft" onClick={requestClose}>Cancel</button><button type="button" className="primary" disabled={!dirty||pending||!!error||invalid||previewingStyle} onClick={apply}>Apply changes</button></div></footer>
   {clipboard.notification}
  </dialog>{confirmation}</>;
 }

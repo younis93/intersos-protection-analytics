@@ -162,6 +162,28 @@ def test_home_entry_waits_for_startup_restore(source, monkeypatch):
         worker.join(10)
 
 
+def test_home_entry_reuses_startup_check_started_while_waiting(source, monkeypatch):
+    folder, paths, api = source
+    api.process_legal_folder(str(folder))
+    original = main.legal_store
+
+    def finish_startup():
+        monkeypatch.setattr(launcher, "_legal_startup_source_check",
+                            (launcher.time.perf_counter_ns(), original.revision))
+
+    with monkeypatch.context() as startup:
+        startup.setattr(launcher.legal_startup_restored, "wait", finish_startup)
+        with patch.object(api, "_check_saved_legal_source", wraps=api._check_saved_legal_source) as check:
+            api.check_legal_source_on_entry()
+            check.assert_not_called()
+    assert main.legal_store is original
+
+    changed = paths[0].read_bytes().replace(b"B1", b"C1")
+    paths[0].write_bytes(changed)
+    api.check_legal_source_on_entry()
+    assert main.legal_store.source_files["beneficiaries"] == changed
+
+
 def test_home_entry_preserves_current_session_upload(source, monkeypatch):
     folder, paths, api = source
     api.process_legal_folder(str(folder))

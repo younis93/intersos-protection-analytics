@@ -44,6 +44,9 @@ export function createHomeWeatherAudio() {
   band(taps, 2050, 0.9).connect(rain);
   rain.connect(context.destination);
 
+  const thunder = context.createGain();
+  thunder.gain.value = 0;
+
   const snow = context.createGain();
   snow.gain.value = 0;
   const wind = context.createGain();
@@ -59,23 +62,52 @@ export function createHomeWeatherAudio() {
   const snowmanVolume = context.createGain();
   snowmanVolume.gain.value = 0.9;
   snowmanVolume.connect(context.destination);
+  thunder.connect(context.destination);
   const snowman = createSnowmanCues(context, noise, snowmanVolume);
 
+  let rainActive = false;
+
   return {
+    playThunder() {
+      if (!rainActive || context.state !== 'running') return;
+      const now = context.currentTime;
+      const source = context.createBufferSource();
+      source.buffer = noise;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1550, now);
+      filter.frequency.exponentialRampToValueAtTime(130, now + 1.5);
+      const envelope = context.createGain();
+      envelope.gain.setValueAtTime(0, now);
+      envelope.gain.linearRampToValueAtTime(1.25, now + 0.035);
+      envelope.gain.exponentialRampToValueAtTime(0.48, now + 0.47);
+      envelope.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
+      source.connect(filter).connect(envelope).connect(thunder);
+      source.onended = () => {
+        source.disconnect();
+        filter.disconnect();
+        envelope.disconnect();
+      };
+      source.start(now, Math.random() * 4, 1.8);
+    },
     playSnowmanCue: snowman.play,
     unlock() {
       if (context.state === 'suspended') void context.resume().catch(() => {});
     },
     setMode(mode: HomeWeatherMode | null) {
+      rainActive = mode === 'rain';
       snowman.setActive(mode === 'snow');
       const now = context.currentTime;
-      rain.gain.setTargetAtTime(mode === 'rain' ? 0.21 : 0, now, 0.07);
+      rain.gain.setTargetAtTime(rainActive ? 0.21 : 0, now, 0.07);
+      thunder.gain.setTargetAtTime(rainActive ? 0.75 : 0, now, 0.026);
       snow.gain.setTargetAtTime(mode === 'snow' ? 0.16 : 0, now, 0.09);
     },
     dispose() {
+      rainActive = false;
       snowman.setActive(false);
       const now = context.currentTime;
       rain.gain.setTargetAtTime(0, now, 0.026);
+      thunder.gain.setTargetAtTime(0, now, 0.026);
       snow.gain.setTargetAtTime(0, now, 0.026);
       window.setTimeout(() => void context.close().catch(() => {}), 125);
     },

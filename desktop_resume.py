@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 
 
 class DesktopResume:
-    def __init__(self, controller):
+    def __init__(self, controller, log_directory=None):
         self.controller=controller
+        self.log_directory=log_directory
         self.native=None
         self.minimized=False
         self.timer=None
@@ -18,8 +19,8 @@ class DesktopResume:
     def log(self, event, **details):
         # Only lifecycle metadata belongs here. Never log JS messages or record values.
         try:
-            from desktop_launcher import app_data_dir
-            path=app_data_dir()/'window-lifecycle.log'
+            if self.log_directory is None:return
+            path=self.log_directory()/'window-lifecycle.log'
             if path.exists() and path.stat().st_size>512000:
                 path.replace(path.with_suffix('.previous.log'))
             with path.open('a',encoding='utf-8') as output:

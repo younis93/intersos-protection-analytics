@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {LegalLoadScheduler,taskManifest,type PageLoadTask,type LoadStatus} from "./legalLoadScheduler";
-import {getLegalCase,getLegalIndicatorsMonthly,getLegalReview} from './api';
+import {getLegalAnalyticsDashboard,getLegalCase,getLegalCaseFilters,getLegalIndicatorsMonthly,getLegalOverview,getLegalReview} from './api';
 import {invalidateLegalQueries,legalFetch,setLegalRevision} from './legalQueryCache';
 import {legalPageOrder} from './legalPageOrder';
 
@@ -22,7 +22,8 @@ describe("legal load scheduler",()=>{
   });
   it('skips unavailable pages without changing sidebar order',()=>{
     const metadata={availability:{legalhotlines:true},features:{},sheets:[{id:'legalhotlines'}]} as unknown as import('./types').LegalMetadata;
-    expect(taskManifest(metadata).filter(task=>task.phase==='main').map(task=>task.page)).toEqual(['hotline','legalhotlines','explorer']);
+    expect(taskManifest(metadata).filter(task=>task.phase==='main').map(task=>task.page)).toEqual(['hotline','legalhotlines','explorer','downloads']);
+    expect(taskManifest({...metadata,ready:false}).map(task=>task.page)).toEqual(['downloads']);
   });
   it("loads the active main view first, then all other mains, then secondary tabs",async()=>{
     vi.useFakeTimers();const order:string[]=[],active=deferred(),other=deferred();
@@ -174,13 +175,19 @@ it('warms monthly analysis in one batch and reuses it when the tab opens',async(
   const opened=await getLegalIndicatorsMonthly([],[],[],[],['2026-03','2026-01']);expect(opened.reports[0].report.groups).toEqual(['same']);expect(network).toHaveBeenCalledTimes(2);
 });
 
-it('uses the same default request as hotline review, finding tables and case cards',async()=>{
+it('uses the same default request as review, case cards, Studio and Overview',async()=>{
   setLegalRevision('defaults-preload');const network=vi.fn(async(url:string)=>new Response(JSON.stringify(url.endsWith('/review')?{ruleCounts:{'Invalid age':1}}:{rows:[]})));vi.stubGlobal('fetch',network);
   const metadata={availability:{beneficiaries:true,assessments:true,legalservices:true,legalhotlines:true},features:{},sheets:[]} as unknown as import('./types').LegalMetadata;
   const tasks=taskManifest(metadata),signal=new AbortController().signal;
   await tasks.find(task=>task.id==='legalhotlines:main')!.run(signal,factory=>factory());await getLegalReview('legalhotlines','','',1,{},'',15,true,false);expect(network).toHaveBeenCalledTimes(1);
   await tasks.find(task=>task.id==='beneficiaries:findings')!.run(signal,factory=>factory());await getLegalReview('beneficiaries','','Invalid age',1,{},'',15,false,true);expect(network).toHaveBeenCalledTimes(3);
-  await tasks.find(task=>task.id==='cases:main')!.run(signal,factory=>factory());await getLegalCase('',{},{viewMode:'cards',page:1,pageSize:100,sortColumn:'',sortDirection:'asc',columns:[]});expect(network).toHaveBeenCalledTimes(5);
+  await tasks.find(task=>task.id==='cases:main')!.run(signal,factory=>factory());await getLegalCase('',{},{viewMode:'cards',page:1,pageSize:100,sortColumn:'',sortDirection:'asc',columns:[],columnFilters:[]});await getLegalCaseFilters();expect(network).toHaveBeenCalledTimes(5);
+  await tasks.find(task=>task.id==='studio:main')!.run(signal,factory=>factory());
+  await getLegalAnalyticsDashboard({dataset:'assessments',filters:{},search:'',page:1,pageSize:100,sortColumn:'',sortDirection:'asc',columnFilters:[]});
+  expect(network).toHaveBeenCalledTimes(6);
+  await tasks.find(task=>task.id==='overview:main')!.run(signal,factory=>factory());
+  await getLegalOverview({filters:{},months:[],projects:[],locations:[]});
+  expect(network).toHaveBeenCalledTimes(7);
 });
 
 it('shares the warmed network request with an opened page subscriber',async()=>{

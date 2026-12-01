@@ -43,6 +43,7 @@ jobs:
       - name: Test and build
         shell: pwsh
         run: |
+          $attachmentCodecs = & ./scripts/stage_attachment_codecs.ps1 -Destination "$env:GITHUB_WORKSPACE\packaging-temp\attachment-codecs"
           python -m pytest backend
           if ($LASTEXITCODE -ne 0) { throw "Backend tests failed." }
           npm test --prefix frontend
@@ -50,7 +51,7 @@ jobs:
           npm run build --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
           # Polars is used by legacy analytics tests. The desktop app uses pandas without Arrow.
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --exclude-module polars --exclude-module pyarrow --collect-all cryptography "$env:GITHUB_WORKSPACE\desktop_launcher.py"
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --add-data "$attachmentCodecs;attachment-codecs" --collect-all polars --collect-all cryptography --copy-metadata pypdf --collect-all pillow_heif --copy-metadata pillow-heif "$env:GITHUB_WORKSPACE\desktop_launcher.py"
           if ($LASTEXITCODE -ne 0) { throw "Desktop packaging failed." }
       - name: Sign application and build signed installer
         shell: pwsh

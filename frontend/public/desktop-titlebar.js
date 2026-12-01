@@ -9,6 +9,7 @@
   bar.className = 'desktop-titlebar';
   bar.setAttribute('aria-label', 'Application window');
   const icons = {
+    update: '<path d="M11.5 2.5v3h-3M2.5 11.5v-3h3"/><path d="M11.3 5.4a4.5 4.5 0 0 0-7.8-1.7M2.7 8.6a4.5 4.5 0 0 0 7.8 1.7"/>',
     minimize: '<path d="M3 7h8"/>',
     maximize: '<rect x="3" y="3" width="8" height="8"/>',
     restore: '<path d="M5 3V2h7v7h-1"/><rect x="2" y="5" width="7" height="7"/>',
@@ -16,7 +17,17 @@
   };
   const svg = name => `<svg viewBox="0 0 14 14" aria-hidden="true">${icons[name]}</svg>`;
   bar.innerHTML = `<div class="desktop-titlebar-brand"><img alt="" draggable="false"><span class="desktop-titlebar-name">Iraq Data Analysis</span><span class="desktop-titlebar-version" hidden></span></div><div class="desktop-titlebar-controls"><button type="button" data-action="minimize" aria-label="Minimize" title="Minimize">${svg('minimize')}</button><button type="button" data-action="maximize" aria-label="Maximize" title="Maximize">${svg('maximize')}</button><button type="button" data-action="close" class="desktop-titlebar-close" aria-label="Close" title="Close">${svg('close')}</button></div>`;
+  if (window.__desktopTitle) bar.querySelector('.desktop-titlebar-name').textContent = window.__desktopTitle;
   bar.querySelector('img').src = window.__desktopIcon || '/intersos-symbol-transparent.png';
+  if (window.__desktopUpdateControl) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.action = 'update';
+    button.title = 'Check for updates';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = svg('update');
+    bar.querySelector('.desktop-titlebar-controls').prepend(button);
+  }
   document.body.append(bar);
   const maximize = bar.querySelector('[data-action="maximize"]');
   let state = {maximized: true, fullscreen: false};
@@ -47,6 +58,10 @@
     bar.querySelectorAll('button').forEach(button => { button.disabled = !api()?.get_window_state; });
   }
   async function action(name) {
+    if (name === 'update') {
+      window.dispatchEvent(new Event('desktopcheckupdates'));
+      return;
+    }
     if (busy || !api()) return;
     busy = true;
     try {

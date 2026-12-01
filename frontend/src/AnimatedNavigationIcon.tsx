@@ -28,6 +28,7 @@ export const navigationIconMotions:Record<LegalPage,IconMotion>={
   studio:{style:'chart-column-increasing',parts:[part('axes',[2],'none'),...[1,3,0].map((node,index)=>part(`bar-${index}`,[node],'compose',index*70,{origin:'50% 71%'}))]},
   explorer:{style:'table-properties',parts:[part('frame',[0,1],'none'),part('first-row',[2],'row'),part('second-row',[3],'row',100)]},
   cases:{style:'search',parts:[part('lens',[1],'sweep'),part('handle',[0],'sweep',35)]},
+  downloads:{style:'download',parts:[part('arrow',[0,2],'assemble'),part('tray',[1],'settle',90)]},
 };
 
 export function AnimatedNavigationIcon({page,Icon,active}:{page:LegalPage;Icon:LucideIcon;active:boolean}){
@@ -47,6 +48,7 @@ export const sectionIconMotions:Record<NavigationIconStyle,IconMotion>={
   'chart-column-increasing':navigationIconMotions.indicators,
   'table-properties':navigationIconMotions.explorer,
   search:navigationIconMotions.cases,
+  download:navigationIconMotions.downloads,
   'check-check':{style:'check-check',parts:[part('first-check',[0],'confirm'),part('second-check',[1],'confirm',100)]},
   'chart-column':{style:'chart-column',parts:[part('axes',[0],'none'),...[3,2,1].map((node,index)=>part(`bar-${index}`,[node],'grow',index*60,{origin:'50% 71%'}))]},
   backpack:{style:'backpack',parts:[part('bag',[0,4],'settle'),part('pocket',[1,2,3],'assemble',100)]},

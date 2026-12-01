@@ -251,7 +251,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .welcome-page .home-weather-sky {
+  .welcome-page[data-home-weather='snow'] .home-weather-sky {
     visibility: hidden;
   }
 
@@ -275,4 +275,26 @@
   .welcome-page[data-home-weather='snow'] .home-logo-weather-border:has(> .home-weather-surface) {
     box-shadow: inset 0 3px 0 #f1faff;
   }
+}
+
+.welcome-page .home-weather-card-impact {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 66% 155px at var(--impact-x) 0%, #e2f3fff2, #63b9ff85 42%, transparent 100%);
+  box-shadow: inset 0 0 0 2px #56a9f3, inset 0 0 34px #65b5ff9c, inset 0 9px 22px -7px #f4fbff;
+  animation: home-weather-card-impact 4.4s ease-out both;
+}
+
+@keyframes home-weather-card-impact {
+  0% { opacity: 1; }
+  14% { opacity: 0.90; }
+  48% { opacity: 0.60; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-page .home-weather-card-impact { display: none; }
 }

@@ -38,6 +38,7 @@ export type LegalPage =
   | "detention"
   | "explorer"
   | "cases"
+  | "downloads"
   | "lawyer-intelligence"
   | "send-issues"
   | "indicators";
@@ -55,6 +56,7 @@ export const labels: Record<LegalPage, string> = {
   detention: "Detention",
   explorer: "Data Explorer",
   cases: "Beneficiary Cases",
+  downloads: "Download Attachments",
   "lawyer-intelligence": "Lawyer Overview",
   indicators: "Indicator Reporting",
   "send-issues": "Send Issues",

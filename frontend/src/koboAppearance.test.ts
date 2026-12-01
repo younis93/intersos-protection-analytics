@@ -31,6 +31,49 @@ describe('Kobo reporting appearance',()=>{
   }
   expect(png.data[0]).toEqual(live.data[0]);
  });
+ it.each([false,true])('adjusts spacing for columns and bars without dropping marks (calculated: %s)',calculated=>{
+  const rows=Array.from({length:24},(_,index)=>({...result.rows[0],id:String(index),label:'Palestinian '+index,value:1}));
+  for(const chart of ['column','bar'] as const){
+   const source:KoboResult={...result,chart,rows,breakdowns:[],...(calculated?{measure:{operation:'sum',field:'amount',label:'Amount',unit:'',decimals:0,parentValuesRepeated:false}}:{})};
+   const automatic={...source,appearance:{chartWidthMode:'narrow' as const,barWidth:'custom' as const,customBarWidth:28}};
+   const dimensions=[];
+   for(const customBarSpacing of [0,15,50,85,100]){
+    const custom={...automatic,appearance:{...automatic.appearance,barSpacing:'custom' as const,customBarSpacing}};
+    const live=chartSpec(custom,'en'),png=fixedChartImageSpec(custom,'en')!;
+    const axis=chart==='column'?'xaxis':'yaxis';
+    const [start,end]=live.layout[axis]!.domain!;
+    const margin=live.layout.margin!;
+    const fullSpan=chart==='column'?640-margin.l!-margin.r!:live.layout.height!-margin.t!-margin.b!;
+    const pitch=(end-start)*fullSpan/rows.length;
+    dimensions.push({pitch,thickness:pitch*(1-live.layout.bargap!)});
+    if(customBarSpacing===0)expect(live.layout.bargap).toBe(0);
+    expect(png.layout).toMatchObject({bargap:live.layout.bargap,[axis]:{domain:[start,end]}});
+    if(chart==='column'){
+     expect(live.layout.xaxis!.tickvals).toEqual(rows.map(row=>row.id));
+     expect(png.layout.xaxis!.ticktext).toEqual(live.layout.xaxis!.ticktext);
+     expect(live.layout.xaxis!.ticktext![0]).toContain('Palestinian');
+     expect(live.data[0]).toMatchObject({x:rows.map(row=>row.id)});
+    }
+   }
+   for(let index=1;index<dimensions.length;index++){
+    expect(dimensions[index].pitch).toBeGreaterThan(dimensions[index-1].pitch);
+    expect(dimensions[index].thickness).toBeCloseTo(dimensions[0].thickness);
+   }
+  }
+ });
+ it.each([false,true])('scales column height without changing chart size or values (calculated: %s)',calculated=>{
+  const source:KoboResult={...result,appearance:{chartWidthMode:'narrow'},
+   ...(calculated?{measure:{operation:'sum',field:'amount',label:'Amount',unit:'',decimals:0,parentValuesRepeated:false}}:{})};
+  const shorter={...source,appearance:{...source.appearance,barHeight:60}};
+  for(const render of [chartSpec,fixedChartImageSpec]){
+   const full=render(source,'en')!,scaled=render(shorter,'en')!;
+   expect(scaled.layout.yaxis?.domain).toEqual([0,.6]);
+   expect(render({...shorter,appearance:{...shorter.appearance,barHeightMode:'auto'}},'en')!.layout.yaxis?.domain).toEqual(full.layout.yaxis?.domain);
+   expect(scaled.layout.height).toBe(full.layout.height);
+   expect(scaled.layout.xaxis?.domain).toEqual(full.layout.xaxis?.domain);
+   expect(scaled.data.map(trace=>(trace as {y?:number[]}).y)).toEqual(full.data.map(trace=>(trace as {y?:number[]}).y));
+  }
+ });
  it('uses a manual height and side legend alignment in the preview and PNG',()=>{
   const source:KoboResult={...result,appearance:{customHeight:517,legend:'right',legendVerticalAlign:'middle'}};
   for(const spec of [chartSpec(source,'en',false,'glass-light',640),chartImageSpec(source,'en',{width:640,page:0},'glass-light')]){
@@ -38,14 +81,15 @@ describe('Kobo reporting appearance',()=>{
    expect(spec.layout.legend).toMatchObject({orientation:'v',y:.5,yanchor:'middle'});
   }
  });
- it.each([false,true])('wraps column captions only between words in PNGs (calculated: %s)',calculated=>{
+ it.each([false,true])('wraps narrow column captions between whole words in preview and PNGs (calculated: %s)',calculated=>{
   const labels=['Iraqi','Turkish','Other, please specify','Iranian','Palestinian'];
   const chart:KoboResult={...result,breakdowns:[],rows:labels.map((label,index)=>({...result.rows[0],id:String(index),label,value:1})),
    appearance:{barWidth:'narrow',chartWidthMode:'custom',chartWidth:360},
    ...(calculated?{measure:{operation:'sum',field:'amount',label:'Amount',unit:'',decimals:0,parentValuesRepeated:false}}:{})};
   const live=chartSpec(chart,'en').layout.xaxis?.ticktext;
-  expect(live?.[2].replace(/^(?:<br>)+/,'')).toContain('<br>');
-  expect(live?.map(label=>label.replace(/<br>/g,' ').trim())).toEqual(labels);
+  expect(live?.[2]).toContain('<br>');
+  expect(live?.every(label=>!label.startsWith('<br>'))).toBe(true);
+  expect(live?.map(label=>label.replace(/<br>/g,' '))).toEqual(labels);
   expect(fixedChartImageSpec(chart,'en')!.layout.xaxis?.ticktext).toEqual(live);
  });
  it('brings two columns closer together in the preview and PNG as the bars get thinner',()=>{
@@ -209,11 +253,22 @@ it.each(['bar','column'] as const)('uses custom %s thickness in the preview and 
  const measure={operation:'sum',field:'amount',label:'Amount',unit:'',decimals:0,parentValuesRepeated:false} as const;
  for(const source of [{...result,chart},{...result,chart,measure}]){
   const appearance={barWidth:'custom' as const,chartWidthMode:'custom' as const,chartWidth:400};
-  const thin={...source,appearance:{...appearance,customBarWidth:25}};
-  const thick={...source,appearance:{...appearance,customBarWidth:95}};
-  expect(chartSpec(thin,'en').layout.bargap).toBe(.75);
-  expect(fixedChartImageSpec(thick,'en')!.layout.bargap).toBe(.05);
-  expect(chartSpec(thin,'en').data).toEqual(chartSpec(thick,'en').data);
+  const rows=source.rows.map((row,index)=>({...row,label:index?'Female':'Male'}));
+  const thin={...source,rows,appearance:{...appearance,customBarWidth:25}};
+  const thick={...source,rows,appearance:{...appearance,customBarWidth:95}};
+  const narrow=chartSpec(thin,'en'),wide=chartSpec(thick,'en');
+  if(chart==='column'){
+   const [start,end]=narrow.layout.xaxis!.domain!;
+   const span=400-narrow.layout.margin!.l!-narrow.layout.margin!.r!;
+   expect(start).toBeGreaterThan(wide.layout.xaxis!.domain![0]);
+   expect((end-start)*span/rows.length*narrow.layout.bargap!).toBeLessThan(42);
+   expect(narrow.layout.xaxis!.ticktext).toEqual(['Male','Female']);
+  }else{
+   expect(narrow.layout.bargap).toBe(.75);
+   expect(wide.layout.bargap).toBe(.05);
+   expect(narrow.layout.height).toBeLessThan(wide.layout.height!);
+  }
+  expect(fixedChartImageSpec(thin,'en')!.layout).toMatchObject(chart==='column'?{xaxis:{domain:narrow.layout.xaxis!.domain}}:{height:narrow.layout.height});
  }
 });
 
