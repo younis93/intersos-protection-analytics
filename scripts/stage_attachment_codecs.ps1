@@ -9,7 +9,7 @@ $staging = Join-Path $destinationPath $release
 $archive = Join-Path $staging $archiveName
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $checksum) {
-    Invoke-WebRequest -Uri "https://mirror.msys2.org/mingw/ucrt64/$archiveName" -OutFile $archive
+    Invoke-WebRequest -Uri "https://repo.msys2.org/mingw/ucrt64/$archiveName" -OutFile $archive
 }
 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $checksum) {
     throw 'The attachment codec archive failed checksum verification.'
