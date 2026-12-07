@@ -3,6 +3,7 @@ name: Release Windows installer
 on:
   push:
     tags: ["v*.*.*"]
+    branches: ["release/iraq-data-analysis-v1.0.81"]
 
 permissions:
   contents: write
@@ -12,6 +13,7 @@ jobs:
     runs-on: windows-latest
     env:
       REPOSITORY_NAME: ${{ github.repository }}
+      VITE_CLIENT_RELEASE: "true"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -25,7 +27,12 @@ jobs:
       - name: Resolve release version
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          if ($env:GITHUB_REF_TYPE -eq 'branch') {
+            $version = $env:GITHUB_REF_NAME -replace '^release/iraq-data-analysis-v', ''
+          } else {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version.' }
           "APP_VERSION=$version" >> $env:GITHUB_ENV
           (Get-Content backend/version.py) -replace 'APP_VERSION = ".*"', "APP_VERSION = `"$version`"" -replace 'YOUR_GITHUB_OWNER/intersos-protection-analytics', '${{ github.repository }}' | Set-Content backend/version.py
       - name: Install dependencies
@@ -43,7 +50,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed." }
           npm run build --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --add-data "$attachmentCodecs;attachment-codecs" --exclude-module polars --exclude-module pyarrow --collect-all cryptography --copy-metadata pypdf --collect-all pillow_heif --copy-metadata pillow-heif "$env:GITHUB_WORKSPACE\desktop_launcher.py"
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name "Iraq Data Analysis" --icon "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico" --distpath packaging-temp/dist --workpath packaging-temp/work --specpath packaging-temp/spec --add-data "$env:GITHUB_WORKSPACE\frontend\dist;frontend\dist" --add-data "$env:GITHUB_WORKSPACE\intersos-protection-analytics.ico;." --add-data "$env:GITHUB_WORKSPACE\backend\custom_preparation_policy.json;backend" --add-data "$attachmentCodecs;attachment-codecs" --exclude-module polars --exclude-module pyarrow --collect-all cryptography --copy-metadata pypdf --collect-all pypdfium2 --collect-all pypdfium2_raw --hidden-import win32crypt --collect-all pillow_heif --copy-metadata pillow-heif "$env:GITHUB_WORKSPACE\desktop_launcher.py"
       - name: Sign application and build signed installer
         shell: pwsh
         env:
@@ -75,8 +82,24 @@ jobs:
           Remove-Item certificate.pfx -Force
       - name: Generate update manifest
         run: python scripts/generate_update_manifest.py "$env:APP_VERSION" "${{ github.repository }}" "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" "release/update.json"
+      - name: Verify installation and upgrade before publishing
+        if: env.APP_VERSION == '1.0.81'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $smokeRoot = Join-Path $env:RUNNER_TEMP 'iraq-installer-check'
+          New-Item -ItemType Directory -Path $smokeRoot -Force | Out-Null
+          gh release download v1.0.80 --repo $env:REPOSITORY_NAME --pattern 'Iraq-Data-Analysis-Setup-1.0.80.exe' --dir $smokeRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to download the previous installer.' }
+          Copy-Item "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" $smokeRoot
+          ./scripts/verify_installer_upgrade.ps1 -ArtifactRoot $smokeRoot -PreviousVersion '1.0.80' -Version $env:APP_VERSION
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          tag_name: v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          fail_on_unmatched_files: true
           generate_release_notes: false
           body_path: RELEASE_NOTES.md
           files: |

@@ -1,4 +1,5 @@
 import LocalAssistant from './LocalAssistant';
+import {CLIENT_RELEASE} from './features';
 import KoboConnectionSetupEditor from './KoboConnectionSetupEditor';
 import KoboPivotPercentageSummary from './KoboPivotPercentageSummary';
 import KoboHiddenAnswersDialog,{KoboHiddenPivotDialog} from './KoboHiddenAnswersDialog';
@@ -586,7 +587,7 @@ export default function KoboAnalysis({workspace='kobo'}:{workspace?:AnalysisWork
  </>}>
 {error&&<div className="kobo-error glass" role="alert"><span>{error}</span><button className="soft" aria-label="Dismiss error" onClick={()=>setError('')}><X/></button></div>}
   {!pid?<KoboProjects onImported={id=>{void refreshList();window.location.hash=`${routeBase}/${id}`}} projects={listState.projects} loading={listState.loading} listError={listState.error} onRetry={()=>void projectList.refresh()} onCreate={()=>setImportOpen(true)} onRename={setRenameProject} onDelete={project=>{setDeleteError('');setDeleteProject(project)}}/>:!currentProject||!settings?projectFailure?.id===pid?<KoboLoadError stage="project" message={projectFailure.message} onRetry={()=>{setProjectFailure(null);setProjectAttempt(value=>value+1)}}/>:<KoboProjectSkeleton stage="project"/>:<>
-   {createPortal(copyProgress?<NotificationToast message={copyProgress} label="Copying tables" variant="progress"/>:bulkClipboard.notification,document.body)}{projectTransfer.view}<KoboProjectHeader assistantSettings={analysis&&<LocalAssistant key={pid} project={currentProject} analysis={analysis} analysisBusy={reportBusy} report={settings.report} onIndicator={draft=>{setIndicatorDraft(draft);setIndicatorSelection(undefined);setIndicatorsOpen(true)}}
+   {createPortal(copyProgress?<NotificationToast message={copyProgress} label="Copying tables" variant="progress"/>:bulkClipboard.notification,document.body)}{projectTransfer.view}<KoboProjectHeader assistantSettings={!CLIENT_RELEASE&&analysis&&<LocalAssistant key={pid} project={currentProject} analysis={analysis} analysisBusy={reportBusy} report={settings.report} onIndicator={draft=>{setIndicatorDraft(draft);setIndicatorSelection(undefined);setIndicatorsOpen(true)}}
     onInsert={(text,section)=>{
      const report=settings.report||{title:currentProject.name,findings:'',methodology:'',recommendations:'',questions:[]};
      change({...settings,report:{...report,[section]:[report[section],text].filter(Boolean).join('\n\n').slice(0,30000)}});

@@ -13,7 +13,7 @@ import {ArrowRight,BriefcaseBusiness,ChartColumnIncreasing,CloudRain,FolderDown,
 import {AppSelect} from './SelectionControls';
 import type {Theme} from './types';
 import {GuardianFox} from './GuardianFox';
-import {AVATAR_ENABLED,RIVE_HOME_AVATAR_ENABLED} from './features';
+import {AVATAR_ENABLED,CLIENT_RELEASE,RIVE_HOME_AVATAR_ENABLED} from './features';
 import {HomeLogo} from './HomeLogo';
 import './workspaceCardMotion.css';
 import {AnimatedSectionIcon} from './AnimatedNavigationIcon';
@@ -43,7 +43,7 @@ const HOME_THEME_OPTIONS:[HomeTheme,string][]=[
   ['multicolor','Chromatic Executive'],
   ['executive','Executive Minimal'],
   ['forest','Forest Professional'],
-  ['vice-city','Vice City'],
+  ...(!CLIENT_RELEASE?[['vice-city','Vice City'] as [HomeTheme,string]]:[]),
 ];
 
 export interface WorkspaceDefinition {id:string;label:string;description:string;route:string;icon:any;iconStyle?:NavigationIconStyle;accent:string;badge?:string;enabled:boolean}
@@ -61,7 +61,7 @@ export default function Welcome({foxUnlocked,update,onUpdateBlockedChange}:{foxU
   });
   const [fullscreen,setFullscreen]=useState(false);
   const [halloween,setHalloween]=useState(false);
-  const [viceCitySelected,setViceCitySelected]=useState(()=>localStorage.getItem(HOME_THEME_KEY)==='vice-city');
+  const [viceCitySelected,setViceCitySelected]=useState(()=>!CLIENT_RELEASE&&localStorage.getItem(HOME_THEME_KEY)==='vice-city');
   const selectHomeTheme=(value:HomeTheme)=>{
     setViceCitySelected(value==='vice-city');
     if(value==='vice-city'){
