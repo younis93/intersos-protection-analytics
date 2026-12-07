@@ -63,8 +63,11 @@ main.welcome-page.is-halloween::after{content:"";display:block;position:absolute
   gap:8px;
   max-width:calc(100vw - 2 * var(--hud-gutter) - env(safe-area-inset-right, 0px));
 }
-.halloween-dock-row,.halloween-run-actions,.halloween-audio-actions{display:flex;align-items:center;gap:8px}
+.halloween-dock-row,.halloween-dock-actions,.halloween-run-actions,.halloween-audio-actions{display:flex;align-items:center;gap:8px}
+.halloween-dock-row{flex-wrap:wrap;justify-content:flex-end}
 .halloween-run-actions,.halloween-audio-actions{flex-wrap:wrap}
+.halloween-mode-actions{flex-wrap:nowrap}
+.welcome-page .halloween-mode-actions button[aria-pressed="false"]{background:#2b193c;color:#ffd5a4;border-color:#b78b72}
 .halloween-score,.halloween-survival-stats,.halloween-settings>summary{
   box-sizing:border-box;
   display:flex;
@@ -238,7 +241,7 @@ main.welcome-page.is-halloween::after{content:"";display:block;position:absolute
 .halloween-settings summary:focus-visible,.welcome-page .halloween-sound-toggle:focus-visible,.welcome-page .halloween-enable-audio:focus-visible{outline:2px solid #ffcf9f;outline-offset:3px}
 .halloween-loading{position:fixed;bottom:85px;left:24px;color:#ffcc85;z-index:32;font-size:12px}
 @media(max-width:760px){.welcome-page .halloween-pumpkin-toggle{width:38px;height:38px;padding:2px}}
-@media(pointer:coarse){.welcome-page .halloween-mage-control,.halloween-run-controls,.welcome-page .halloween-play-button{display:none}}
+@media(pointer:coarse){.welcome-page .halloween-mage-control,.halloween-run-controls,.halloween-mode-actions,.welcome-page .halloween-play-button{display:none}}
 @media(prefers-reduced-motion:reduce){.welcome-page .halloween-pumpkin-toggle{transition:none}.welcome-page .halloween-pumpkin-toggle:hover{transform:none}}
 
 .halloween-reward{display:flex;align-items:center;gap:6px;flex-wrap:wrap}

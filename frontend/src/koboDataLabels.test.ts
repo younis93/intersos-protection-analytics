@@ -16,8 +16,8 @@ it('can hide rounded zero percentages in charts and exports while keeping counts
  for(const exporting of [false,true]){
   const shown=chartSpec({...source,appearance:{metric:'percent',labels:'percent'}},'en',exporting).data[0];
   const hidden=chartSpec({...source,appearance:{metric:'percent',labels:'percent',zeroPercentLabels:'hide'}},'en',exporting).data[0];
-  expect(shown).toMatchObject({y:[0,0.4,0.5],text:['0%','0%','1%']});
-  expect(hidden).toMatchObject({y:[0,0.4,0.5],text:['','','1%']});
+  expect(shown).toMatchObject({y:[0,0,1],text:['0%','0%','1%']});
+  expect(hidden).toMatchObject({y:[0,0,1],text:['','','1%']});
   expect(hidden).toMatchObject({hovertext:(shown as {hovertext?:string[]}).hovertext});
  }
  expect(chartLabel(7,0.004,'both','en',2,'hide')).toBe('7');
@@ -26,12 +26,20 @@ it('can hide rounded zero percentages in charts and exports while keeping counts
 
 describe('readable chart values',()=>{
  it('uses contrast from the bar fill',()=>{expect(labelInk('#fff')).toBe('#081827');expect(labelInk('#123456')).toBe('#ffffff');expect(labelInk('#1683d8')).toBe('#081827')});
- it('uses larger bold value labels independently of axes and respects explicit sizes',()=>{const spec=chartSpec(result,'en');expect(spec.layout.font?.size).toBe(12);expect(spec.data[0]).toMatchObject({insidetextfont:{size:14,weight:700},outsidetextfont:{size:14,weight:700}});expect(chartSpec({...result,appearance:{fontSize:10}},'en').data[0]).toMatchObject({insidetextfont:{size:10,weight:700}});expect(chartSpec(result,'en',true).data[0]).toMatchObject({insidetextfont:{size:14*2.3,weight:700}});expect(chartSpec({...result,chart:'line'},'en').data[0]).toMatchObject({textfont:{size:14,weight:700}});expect(chartSpec({...result,chart:'pie'},'en').data[0]).toMatchObject({insidetextfont:{size:14,weight:700}})});
- it('places short unstacked values outside and suppresses short stacked values',()=>{expect(barValueLabel('145',145,145,600,30,12,true,false)).toEqual({text:'145',position:'inside'});expect(barValueLabel('1',1,145,600,30,12,true,false)).toEqual({text:'1',position:'outside'});expect(barValueLabel('1',1,145,600,30,12,true,true)).toEqual({text:'',position:'inside'});expect(barValueLabel('999999',100,100,220,15,12,false,false).position).toBe('outside')});
- it('uses outside labels for new charts and charts saved with legacy automatic placement',()=>{
+ it('uses larger bold value labels independently of axes and respects explicit sizes',()=>{
   const spec=chartSpec(result,'en');
-  expect(spec.data[0]).toMatchObject({text:['145','54','1',''],textposition:['outside','outside','outside','outside']});
-  expect(chartSpec({...result,appearance:{labelPosition:'auto'}},'en')).toEqual(spec);
+  expect(spec.layout.font?.size).toBe(12);
+  expect(spec.data[0]).toMatchObject({insidetextfont:{size:expect.arrayContaining([14]),weight:700},outsidetextfont:{size:14,weight:700}});
+  expect(chartSpec({...result,appearance:{fontSize:10}},'en').data[0]).toMatchObject({insidetextfont:{size:expect.arrayContaining([10]),weight:700}});
+  expect(chartSpec(result,'en',true).data[0]).toMatchObject({insidetextfont:{size:expect.arrayContaining([Math.floor(14*2.3)]),weight:700}});
+  expect(chartSpec({...result,chart:'line'},'en').data[0]).toMatchObject({textfont:{size:14,weight:700}});
+  expect(chartSpec({...result,chart:'pie'},'en').data[0]).toMatchObject({insidetextfont:{size:14,weight:700}});
+ });
+ it('places short unstacked values outside and suppresses short stacked values',()=>{expect(barValueLabel('145',145,145,600,30,12,true,false)).toEqual({text:'145',position:'inside'});expect(barValueLabel('1',1,145,600,30,12,true,false)).toEqual({text:'1',position:'outside'});expect(barValueLabel('1',1,145,600,30,12,true,true)).toEqual({text:'',position:'inside'});expect(barValueLabel('999999',100,100,220,15,12,false,false).position).toBe('outside')});
+ it('defaults to inside-end labels with fallback and keeps legacy automatic placement',()=>{
+  const spec=chartSpec(result,'en');
+  expect(spec.data[0]).toMatchObject({text:['145','54','1',''],textposition:['inside','inside','outside','inside']});
+  expect(chartSpec({...result,appearance:{labelPosition:'auto'}},'en')).toEqual(chartSpec({...result,appearance:{labelPosition:'outside'}},'en'));
  });
  it('forces outside labels and reserves room for their full text on narrow and exported charts',()=>{
   for(const chart of ['bar','column','histogram'] as const)for(const exporting of [false,true]){

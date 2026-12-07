@@ -16,12 +16,15 @@ export interface DrawerFilterField {
   note?:ReactNode;
   onResetSelection?:()=>void;
   defaultExpanded?:boolean;
+  searchValues?:boolean;
+  onOpen?:()=>void;
+  optionsPending?:boolean;
 }
 
 /** Shared Overview layout. Pages own live selections, queries and reset semantics. */
-export function SharedFilterDrawer({open=true,title,eyebrow,fields,onClose,onReset,resetDisabled,search,onSearchChange,searchLabel='Search filters',className=''}:{
+export function SharedFilterDrawer({open=true,title,eyebrow,fields,onClose,onReset,resetDisabled,search,onSearchChange,searchLabel='Search filters',searchAutoFocus=false,className=''}:{
   open?:boolean;title:string;eyebrow:string;fields:DrawerFilterField[];onClose:()=>void;onReset:()=>void;resetDisabled?:boolean;
-  search?:string;onSearchChange?:(value:string)=>void;searchLabel?:string;className?:string;
+  search?:string;onSearchChange?:(value:string)=>void;searchLabel?:string;searchAutoFocus?:boolean;className?:string;
 }){
   const [localSearch,setLocalSearch]=useState('');
   const [closing,setClosing]=useState(false);
@@ -42,10 +45,11 @@ export function SharedFilterDrawer({open=true,title,eyebrow,fields,onClose,onRes
     header={<header><div><span className="eyebrow">{eyebrow}</span><h2>{title}</h2></div><button type="button" onClick={close} aria-label="Close filters"><X/></button></header>}
     footer={<footer><button type="button" className="soft filter-reset-button" disabled={resetDisabled??!active} onClick={onReset}><AnimatedActionIcon type="reset"/>Reset</button><button type="button" className="primary" onClick={close}>Done</button></footer>}
     backdrop={<button type="button" className={`filter-backdrop surface-backdrop${closing?' is-closing':''}`} aria-label={`Close ${title.toLowerCase()}`} onClick={close} disabled={closing}/> }>
-    <label className="filter-search"><Search/><input aria-label={searchLabel} placeholder="Search filters" value={query} onChange={event=>(onSearchChange??setLocalSearch)(event.target.value)}/></label>
+    <label className="filter-search"><Search/><input autoFocus={searchAutoFocus} aria-label={searchLabel} placeholder="Search filters" value={query} onChange={event=>(onSearchChange??setLocalSearch)(event.target.value)}/></label>
     <div className="case-filter-scroll">{fields.filter(field=>field.label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())).map(field=>
-      <FilterSection key={field.key} label={field.label} open={field.defaultExpanded??Boolean(field.selected.length)} badge={field.selected.length>0&&<b>{field.selected.length}</b>}>
-        <div><FilterValueList field={field.label} values={field.values} selected={field.selected} onChange={field.onChange} onReset={field.onResetSelection} formatCaption={field.formatCaption}/>{field.note}</div>
+      <FilterSection key={field.key} label={field.label} open={field.defaultExpanded??Boolean(field.selected.length)} badge={field.selected.length>0&&<b>{field.selected.length}</b>}
+        onToggle={event=>{if(event.currentTarget.open)field.onOpen?.()}}>
+        <div>{!field.optionsPending&&<FilterValueList field={field.label} values={field.values} selected={field.selected} onChange={field.onChange} onReset={field.onResetSelection} formatCaption={field.formatCaption} searchable={field.searchValues}/>} {field.note}</div>
       </FilterSection>)}</div>
   </FilterDrawerShell>;
 }

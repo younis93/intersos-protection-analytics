@@ -1,0 +1,36 @@
+.monthly-report-check {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid #e7b7af;
+  border-radius: 8px;
+  background: #fff8f6;
+  color: #65261f;
+  text-align: start;
+}
+.monthly-report-check > strong { font-size: 1.04em; }
+.monthly-report-check > p { margin: 0; }
+.monthly-report-check .monthly-report-check-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  color: inherit;
+  background: #fff;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.monthly-report-check .monthly-report-check-table :is(th, td) {
+  padding: 5px 6px;
+  border: 1px solid #ead5d0;
+  color: inherit;
+  background: #fff;
+  font-size: .88em;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.monthly-report-check .monthly-report-check-table thead th { background: #f9ebe8; }
+.monthly-report-check .monthly-report-check-table tbody td:last-child {
+  background: #fce4df;
+  font-weight: 700;
+}

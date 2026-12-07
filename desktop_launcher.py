@@ -21,19 +21,12 @@ from urllib.parse import urlencode
 
 from backend.app_settings import read_settings, update_settings
 from backend.process_launch import launch_independent_process
+from desktop_window_controller import NativeWindowController, THEME_NAMES
 
 
 APP_TITLE = "Iraq Data Analysis"
 APP_USER_MODEL_ID = "INTERSOS.IraqDataAnalysis"
 SERVER_START_TIMEOUT = 20.0
-GWL_STYLE = -16
-WS_OVERLAPPEDWINDOW = 0x00CF0000
-MONITOR_DEFAULTTONEAREST = 2
-SWP_NOSIZE = 0x0001
-SWP_NOMOVE = 0x0002
-SWP_NOZORDER = 0x0004
-SWP_NOOWNERZORDER = 0x0200
-SWP_FRAMECHANGED = 0x0020
 ERROR_ALREADY_EXISTS = 183
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 258
@@ -275,7 +268,6 @@ def saved_legal_source_selection() -> dict[str, Any]:
     return selection
 
 
-THEME_NAMES = {"glass-light", "glass-dark", "unhcr", "executive", "multicolor", "forest"}
 STARTUP_ROUTES = {"home": "#/", "legal": "#/legal/overview", "kobo": "#/kobo", "custom": "#/custom"}
 
 
@@ -386,29 +378,6 @@ def save_legal_files(paths: list[Path]) -> None:
     update_settings(settings_path(), {"legalFiles": [str(path) for path in paths], "legalSource": "files"})
 
 
-class Point(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-
-class Rect(ctypes.Structure):
-    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
-
-
-class WindowPlacement(ctypes.Structure):
-    _fields_ = [
-        ("length", ctypes.c_uint),
-        ("flags", ctypes.c_uint),
-        ("show_cmd", ctypes.c_uint),
-        ("min_position", Point),
-        ("max_position", Point),
-        ("normal_position", Rect),
-    ]
-
-
-class MonitorInfo(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_uint), ("monitor", Rect), ("work", Rect), ("flags", ctypes.c_uint)]
-
-
 def resource_path(*parts: str) -> Path:
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return root.joinpath(*parts)
@@ -509,18 +478,26 @@ def initialize_desktop(window_title: str, theme: str) -> None:
 
 legal_startup_restored = threading.Event()
 legal_startup_restored.set()
+_legal_startup_source_check: tuple[int, str] | None = None
 
 
 def start_legal_restore(backend_main: Any, metrics: StartupMetrics | None = None) -> threading.Thread:
     """Load the remembered Legal source without delaying the desktop window."""
+    global _legal_startup_source_check
     backend_main.legal_store_loading = True
+    _legal_startup_source_check = None
     legal_startup_restored.clear()
     def restore() -> None:
+        global _legal_startup_source_check
         try:
+            check_started = time.perf_counter_ns()
             selection = saved_legal_source_selection()
             if metrics:
                 metrics.mark("legal-source-selected", json.dumps({"settings": str(settings_path()), **selection}))
             backend_main.load_initial_legal_store(source_selection=selection)
+            revision = getattr(getattr(backend_main, "legal_store", None), "revision", None)
+            if revision and not backend_main.legal_store_restore_error:
+                _legal_startup_source_check = (check_started, revision)
         finally:
             legal_startup_restored.set()
         if metrics:
@@ -552,6 +529,9 @@ def start_indicator_restore(backend_main: Any, metrics: StartupMetrics | None = 
 
 
 def start_remembered_restores(backend_main: Any, metrics: StartupMetrics) -> None:
+    from backend.legal_download_api import warm_saved_download_queue
+
+    threading.Thread(target=warm_saved_download_queue, name="warm-download-queue", daemon=True).start()
     workers = (start_legal_restore(backend_main, metrics), start_indicator_restore(backend_main, metrics))
     def wait_for_restores() -> None:
         for worker in workers:
@@ -674,297 +654,10 @@ class StartupRuntime:
             server.stop()
 
 
-class NativeFullscreenController:
+class NativeFullscreenController(NativeWindowController):
     def __init__(self, title: str) -> None:
-        self.title = title
-        self.fullscreen = False
-        self.style = 0
-        self.placement: WindowPlacement | None = None
-        self.window: Any | None = None
-        self._maximized = False
-        self._fullscreen_restore = None
-        self._frame = None
-        self._state_lock = threading.Lock()
-        self._state_timer = None
-        self._last_published_state = None
-        self._state_force = False
-        self._state_pending = False
-        self._closed = False
-        self._resume = None
-
-    def attach_window(self, window: Any, startup_theme: str | None = None) -> None:
-        self.window = window
-        self._maximized = bool(getattr(window, "maximized", False))
-        for event_name, maximized in (("maximized", True), ("restored", False)):
-            event = getattr(getattr(window, "events", None), event_name, None)
-            if event is not None:
-                def changed(*_args, value=maximized):
-                    self._maximized = value
-                    self.publish_state()
-                event += changed
-        before_show = getattr(getattr(window, "events", None), "before_show", None)
-        if before_show is not None:
-            before_show += self.configure_work_area
-        closed = getattr(getattr(window, "events", None), "closed", None)
-        if closed is not None:
-            closed += self.cancel_state_updates
-        if startup_theme is not None:
-            # WinForms has created its HWND here, but has not shown the window.
-            # Apply the app palette before Windows paints an OS-themed caption.
-            def apply_startup_theme():
-                self.set_title_bar_theme(startup_theme, persist=False)
-            window.events.before_show += apply_startup_theme
-
-    def toggle(self) -> bool:
-        if self.window is not None:
-            # Native resize events can run while pywebview changes bounds. Keep
-            # work-area handling suspended throughout that fullscreen transition.
-            was_fullscreen = self.fullscreen
-            if not was_fullscreen and getattr(self.window, "native", None) is not None:
-                self._fullscreen_restore = self.on_native_ui(lambda native: (str(native.WindowState) == "Maximized", native.RestoreBounds if str(native.WindowState) == "Maximized" else native.Bounds))
-            self.fullscreen = True
-            try:
-                self.window.toggle_fullscreen()
-            except Exception:
-                self.fullscreen = was_fullscreen
-                raise
-            self.fullscreen = not was_fullscreen
-            if not self.fullscreen:
-                if self._frame is not None:
-                    self.on_native_ui(lambda _native: self._frame.apply_style())
-                self.refresh_work_area()
-                if self._fullscreen_restore is not None:
-                    def restore(native):
-                        from System.Windows.Forms import FormWindowState
-                        maximized, bounds = self._fullscreen_restore
-                        native.WindowState = FormWindowState.Normal
-                        native.Bounds = bounds
-                        if maximized: native.WindowState = FormWindowState.Maximized
-                    self.on_native_ui(restore)
-                    self.refresh_work_area()
-                    self._fullscreen_restore = None
-            self.publish_state()
-            return self.fullscreen
-
-        user32 = ctypes.windll.user32
-        user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-        user32.FindWindowW.restype = ctypes.c_void_p
-        user32.GetWindowPlacement.argtypes = [ctypes.c_void_p, ctypes.POINTER(WindowPlacement)]
-        user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        user32.MonitorFromWindow.restype = ctypes.c_void_p
-        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MonitorInfo)]
-        user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        user32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
-        user32.SetWindowPlacement.argtypes = [ctypes.c_void_p, ctypes.POINTER(WindowPlacement)]
-        user32.SetWindowPos.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
-        ]
-        hwnd = user32.FindWindowW(None, self.title)
-        if not hwnd:
-            raise RuntimeError("The application window is not ready.")
-        if not self.fullscreen:
-            placement = WindowPlacement()
-            placement.length = ctypes.sizeof(WindowPlacement)
-            if not user32.GetWindowPlacement(hwnd, ctypes.byref(placement)):
-                raise RuntimeError("Unable to read the application window state.")
-            monitor = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
-            info = MonitorInfo()
-            info.size = ctypes.sizeof(MonitorInfo)
-            if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-                raise RuntimeError("Unable to identify the application display.")
-            self.style = user32.GetWindowLongW(hwnd, GWL_STYLE)
-            self.placement = placement
-            user32.SetWindowLongW(hwnd, GWL_STYLE, self.style & ~WS_OVERLAPPEDWINDOW)
-            user32.SetWindowPos(
-                hwnd, 0, info.monitor.left, info.monitor.top,
-                info.monitor.right - info.monitor.left,
-                info.monitor.bottom - info.monitor.top,
-                SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            )
-        else:
-            user32.SetWindowLongW(hwnd, GWL_STYLE, self.style)
-            if self.placement is not None:
-                user32.SetWindowPlacement(hwnd, ctypes.byref(self.placement))
-            user32.SetWindowPos(
-                hwnd, 0, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            )
-        self.fullscreen = not self.fullscreen
-        return self.fullscreen
-
-    def on_native_ui(self, callback):
-        native = getattr(self.window, "native", None)
-        if native is None:
-            return callback(None)
-        if not native.InvokeRequired:
-            return callback(native)
-        from System import Action
-        result = []
-        def run(): result.append(callback(native))
-        native.Invoke(Action(run))
-        return result[0]
-
-    def is_maximized(self) -> bool:
-        def read(native):
-            if native is None: return self._maximized
-            state = str(native.WindowState)
-            if state != "Minimized":
-                self._maximized = state == "Maximized"
-            return self._maximized
-        return self.on_native_ui(read)
-
-    def configure_work_area(self, *_args) -> None:
-        if sys.platform != "win32" or getattr(self.window, "native", None) is None:
-            return
-        def configure(native):
-            if self._frame is None:
-                from windows_window_frame import WindowsWindowFrame
-                self._frame = WindowsWindowFrame(native, self)
-                from desktop_resume import DesktopResume
-                self._resume = DesktopResume(self)
-                self._resume.attach(native)
-        self.on_native_ui(configure)
-
-    def refresh_work_area(self) -> None:
-        if self.fullscreen or getattr(self.window, "native", None) is None: return
-        if self._frame is not None:
-            self.on_native_ui(lambda _native: self._frame.refresh_work_area())
-            return
-        def refresh(native):
-            from System.Drawing import Rectangle
-            from System.Windows.Forms import Screen, FormWindowState
-            screen = Screen.FromHandle(native.Handle)
-            work, monitor = screen.WorkingArea, screen.Bounds
-            # WM_GETMINMAXINFO uses monitor-relative coordinates, including
-            # monitors to the left/above the primary screen and offset taskbars.
-            bounds = Rectangle(work.X - monitor.X, work.Y - monitor.Y, work.Width, work.Height)
-            if native.MaximizedBounds == bounds: return
-            maximized = native.WindowState == FormWindowState.Maximized
-            native.MaximizedBounds = bounds
-            if maximized:
-                # Reapply maximization so an already-maximized startup window
-                # uses the work area too. Native restore bounds remain intact.
-                native.WindowState = FormWindowState.Normal
-                native.WindowState = FormWindowState.Maximized
-        self.on_native_ui(refresh)
-
-    def toggle_maximize(self) -> dict:
-        if self.fullscreen: return self.window_state()
-        def toggle(native):
-            if native is None:
-                target = not self._maximized
-                if target: self.window.maximize()
-                else: self.window.restore()
-                self._maximized = target
-            else:
-                from System.Windows.Forms import FormWindowState
-                self.refresh_work_area()
-                native.WindowState = (FormWindowState.Normal if native.WindowState == FormWindowState.Maximized else FormWindowState.Maximized)
-        self.on_native_ui(toggle)
-        self.publish_state()
-        return self.window_state()
-
-    def window_state(self) -> dict:
         from backend.version import APP_VERSION
-        return {"maximized": self.is_maximized(), "fullscreen": self.fullscreen, "version": APP_VERSION, "nativeDrag": bool(self._frame and self._frame.native_drag)}
-
-    def publish_state(self, force: bool = False) -> None:
-        if self.window is None or self._closed: return
-        with self._state_lock:
-            self._state_force = self._state_force or force
-            self._state_pending = True
-            if self._state_timer is not None: return
-            self._state_timer = threading.Timer(.035, self._flush_state)
-            self._state_timer.daemon = True
-            self._state_timer.start()
-
-    def _flush_state(self) -> None:
-        try:
-            with self._state_lock:
-                self._state_pending = False
-            state = self.window_state()
-            with self._state_lock:
-                force = self._state_force
-                self._state_force = False
-                if self._closed or (state == self._last_published_state and not force): return
-                self._last_published_state = state
-            self.window.evaluate_js('window.dispatchEvent(new CustomEvent("desktopwindowstate", {detail:' + json.dumps(state) + '}))')
-        except Exception:
-            self._last_published_state = None  # A navigation may not have a renderer yet.
-        finally:
-            with self._state_lock:
-                self._state_timer = None
-                again = (self._state_force or self._state_pending) and not self._closed
-            if again: self.publish_state()
-
-    def cancel_state_updates(self, *_args) -> None:
-        if self._resume is not None:
-            self.on_native_ui(lambda _native: self._resume.dispose())
-        with self._state_lock:
-            self._closed = True
-            if self._state_timer is not None: self._state_timer.cancel()
-
-    def begin_native_move(self, hit: int) -> bool:
-        if self.window is None or self.fullscreen or sys.platform != "win32": return False
-        # Queue on WinForms' UI thread so capture belongs to the correct thread.
-        from System import Action
-        native = self.window.native
-        def move():
-            user32 = ctypes.windll.user32
-            from ctypes import wintypes
-            cursor = wintypes.POINT()
-            if not user32.GetCursorPos(ctypes.byref(cursor)):
-                return
-            position = (cursor.x & 0xFFFF) | ((cursor.y & 0xFFFF) << 16)
-            user32.ReleaseCapture()
-            send = user32.SendMessageW
-            send.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
-            send.restype = ctypes.c_ssize_t
-            send(native.Handle.ToInt64(), 0x00A1, hit, position)  # WM_NCLBUTTONDOWN
-        native.BeginInvoke(Action(move))
-        return True
-
-    def set_title_bar_theme(self, theme: str, *, persist: bool = True) -> bool:
-        """Synchronize the native Windows caption with the active app theme.
-
-        Caption-color support is Windows-version dependent, so a failed DWM call
-        intentionally leaves the standard native title bar in place.
-        """
-        try:
-            if theme not in THEME_NAMES:
-                return False
-            if persist: save_app_theme(theme)
-            native = getattr(self.window, "native", None)
-            handle = getattr(native, "Handle", None)
-            if handle is not None:
-                hwnd = handle.ToInt64()
-            else:
-                find_window = ctypes.windll.user32.FindWindowW
-                find_window.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
-                find_window.restype = ctypes.c_void_p
-                hwnd = find_window(None, self.title)
-            if not hwnd:
-                return False
-            colors = {
-                "glass-light": (0x00FBF5EE, 0x00342212, False),  # #EEF5FB / #122234
-                "glass-dark": (0x001E1307, 0x00FFF7ED, True),    # #07131E / #EDF7FF
-                "unhcr": (0x00BC7200, 0x00FFFFFF, False),       # #0072BC / white
-                "multicolor": (0x00F9F5F3, 0x00372818, False),  # #F3F5F9 / #182837
-                "executive": (0x00EDF2F4, 0x00302A20, False),   # #F4F2ED / #202A30
-            }
-            caption, text, dark_mode = colors.get(theme, colors["glass-light"])
-            dwm = ctypes.windll.dwmapi.DwmSetWindowAttribute
-            dwm.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
-            dwm.restype = ctypes.c_long
-            caption_value, text_value = ctypes.c_uint(caption), ctypes.c_uint(text)
-            dark_value = ctypes.c_int(int(dark_mode))
-            dwm(hwnd, 20, ctypes.byref(dark_value), ctypes.sizeof(dark_value))
-            caption_result = dwm(hwnd, 35, ctypes.byref(caption_value), ctypes.sizeof(caption_value))
-            text_result = dwm(hwnd, 36, ctypes.byref(text_value), ctypes.sizeof(text_value))
-            return caption_result == 0 and text_result == 0
-        except Exception:
-            return False
+        super().__init__(title, APP_VERSION, app_data_dir, lambda theme: save_app_theme(theme))
 
 
 def guard_export_close(window: Any) -> bool:
@@ -975,33 +668,85 @@ def guard_export_close(window: Any) -> bool:
         return False
     window._export_close_checking = True
 
-    def check():
-        # WebView2 script evaluation needs the UI thread. Never wait for it in
-        # the synchronous Windows FormClosing callback.
+    def evaluate(script, timeout=30):
+        decision = []
+        completed = threading.Event()
+
+        def receive(result):
+            decision.append(result)
+            completed.set()
+
+        window.evaluate_js('Promise.resolve(' + script + ')', callback=receive)
+        return completed.wait(timeout) and decision[0] is True
+
+    def notice(message):
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, "Download Attachments", 0x30)
+
+    def finish(error=None):
         try:
-            allowed = False
+            delivered = evaluate('window.intersosFinishDownloadClose?.(' + json.dumps(error) + ') === true', timeout=5)
+            if error and not delivered:
+                notice(error)
+        except Exception:
+            if error:
+                notice(error)
+
+    def check():
+        prompted = False
+        choice = 'keep'
+        try:
+            from backend.legal_download_api import current_download_queue
+
+            queue = current_download_queue()
+            count = queue.pending_on_exit() if queue else 0
+            if count:
+                response = (threading.Event(), [])
+                window._download_close_response = response
+                try:
+                    prompted = evaluate(f'window.intersosRequestDownloadClose?.({count}) === true', timeout=5)
+                except Exception:
+                    prompted = False
+                if not prompted:
+                    notice('Downloads are still in progress. Return to the app and try closing again.')
+                    return
+                response[0].wait()
+                choice = response[1][0]
+                if choice == 'keep':
+                    return
+
             try:
-                decision = []
-                completed = threading.Event()
-
-                def receive(result):
-                    decision.append(result)
-                    completed.set()
-
-                window.evaluate_js(
+                allowed = evaluate(
                     '(async () => {'
                     'if (window.intersosRequestExportClose?.() === false) return false;'
                     'return window.intersosFlushProjectSettings ? await window.intersosFlushProjectSettings() : true;'
-                    '})()',
-                    callback=receive,
+                    '})()'
                 )
-                allowed = completed.wait(30) and decision[0] is True
             except Exception:
-                allowed = True  # The renderer can be absent at startup or after a crash.
-            if allowed:
-                window._export_close_allowed = True
-                window.destroy()
+                allowed = not prompted  # The renderer may be unavailable during startup.
+            if not allowed:
+                if prompted:
+                    finish()
+                return
+
+            queue = current_download_queue()
+            if queue:
+                try:
+                    if choice == 'resume':
+                        queue.pause_for_exit()
+                    else:
+                        queue.cancel_for_exit(confirmed=choice == 'cancel')
+                except Exception as exc:
+                    message = str(exc) if isinstance(exc, ValueError) else 'Could not cancel downloads. Check the download queue and try again.'
+                    if prompted:
+                        finish(message)
+                    else:
+                        notice(message)
+                    return
+            window._export_close_allowed = True
+            window.destroy()
         finally:
+            window._download_close_response = None
             window._export_close_checking = False
 
     threading.Thread(target=check, daemon=True).start()
@@ -1016,6 +761,7 @@ class DesktopApi:
         self._fullscreen = fullscreen
         self._legal_import_progress = 0
         self._legal_entry_lock = threading.Lock()
+        self._compression_drop_lock = threading.Lock()
 
     def record_renderer_event(self, kind: str) -> bool:
         if kind not in {'error','unhandledrejection'}:return False
@@ -1044,6 +790,13 @@ class DesktopApi:
 
     def toggle_maximize_window(self) -> dict:
         return self._fullscreen.toggle_maximize()
+
+    def resolve_download_close(self, decision) -> None:
+        response = getattr(self._fullscreen.window, '_download_close_response', None)
+        if response is not None and not response[0].is_set():
+            choice = 'cancel' if decision is True else decision if decision in ('cancel', 'resume') else 'keep'
+            response[1].append(choice)
+            response[0].set()
 
     def close_window(self) -> None:
         # destroy triggers the same closing event as Alt+F4, including export guards.
@@ -1135,6 +888,104 @@ class DesktopApi:
             return None
         return str(Path(selection[0]).resolve())
 
+    def choose_assistant_model_folder(self, current: str) -> str | None:
+        import webview
+        directory = current if Path(current).is_dir() else str(Path.home())
+        selection = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER, directory)
+        return str(Path(selection[0]).resolve()) if selection else None
+
+    def choose_legal_download_folder(self, current: str) -> str | None:
+        import webview
+        directory = Path(current) if current and Path(current).is_dir() else Path.home() / 'Downloads'
+        if not directory.is_dir():
+            directory = Path.home()
+        selection = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER, str(directory))
+        return str(Path(selection[0]).resolve()) if selection else None
+
+    def choose_compression_originals(self) -> list[dict]:
+        import webview
+        from backend.local_file_compression import register_compression_originals
+        selection = webview.windows[0].create_file_dialog(
+            webview.FileDialog.OPEN, str(Path.home()), True, "",
+            ("All files (*.*)",
+             "Supported files (*.pdf;*.jpg;*.jpeg;*.png;*.heic;*.heif;*.webp;*.avif;*.gif;*.tif;*.tiff;*.bmp)"),
+        )
+        return register_compression_originals(selection) if selection else []
+
+    def choose_compression_destination(self, original_ids: list[str], target: str | None) -> str | None:
+        import webview
+        from backend.local_file_compression import choose_compression_destination
+        return choose_compression_destination(webview.windows[0], webview.FileDialog, original_ids, target)
+
+    def watch_compression_drops(self) -> bool:
+        import webview
+
+        window = webview.windows[0]
+        with self._compression_drop_lock:
+            if not window.evaluate_js("Boolean(window.intersosCompressionDropListener)"):
+                window.dom.document.on('drop', self._handle_compression_drop)
+                window.evaluate_js("window.intersosCompressionDropListener = true")
+        return True
+
+    def _handle_compression_drop(self, event: dict) -> None:
+        import webview
+        from backend.local_file_compression import register_compression_originals
+
+        if not event.get('isTrusted') or not event.get('defaultPrevented'):
+            return
+        window = webview.windows[0]
+        if not window.evaluate_js("location.hash === '#/files/compress'"):
+            return
+        files = event.get('dataTransfer', {}).get('files', [])
+        if not files:
+            return
+        paths = [Path(item['pywebviewFullPath']) for item in files if item.get('pywebviewFullPath')]
+        try:
+            originals = register_compression_originals(path for path in paths if path.is_absolute() and path.is_file())
+        except OSError:
+            originals = []
+        detail = json.dumps({'files': originals, 'missing': len(files) - len(originals)})
+        window.run_js(
+            "if (location.hash === '#/files/compress') "
+            f"window.dispatchEvent(new CustomEvent('compression-native-drop', {{detail: {detail}}}))"
+        )
+
+    def open_legal_download(self, download_id: str, reveal: bool = False, original: bool = False) -> None:
+        from backend.legal_download_api import get_queue
+        queue = get_queue()
+        path = queue.completed_path(download_id, original=original, prefer_unlocked=not reveal)
+        self._open_local_file(path, reveal)
+
+    def open_compression_result(self, result_id: str, reveal: bool = False) -> None:
+        from backend.local_file_compression import saved_compression_path
+        path = saved_compression_path(result_id, reveal=reveal)
+        if not reveal or path.is_dir():
+            os.startfile(str(path))
+            return
+        try:
+            import pythoncom
+            from win32com.shell import shell
+        except ImportError:
+            os.startfile(str(path.parent))
+            return
+
+        try:
+            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+            try:
+                folder, _ = shell.SHParseDisplayName(str(path.parent), 0)
+                item, _ = shell.SHParseDisplayName(str(path), 0)
+                shell.SHOpenFolderAndSelectItems(folder, [item[-1:]], 0)
+            finally:
+                pythoncom.CoUninitialize()
+        except (OSError, pythoncom.com_error):
+            os.startfile(str(path.parent))
+
+    def _open_local_file(self, path: Path, reveal: bool) -> None:
+        if reveal:
+            subprocess.Popen(['explorer.exe', f'/select,{path}'])
+        else:
+            os.startfile(str(path))
+
     def _load_legal_candidate(self, factory, remember, operation_id, source):
         from backend import main as backend_main
         from backend.import_progress import legal_import_tracker
@@ -1188,9 +1039,15 @@ class DesktopApi:
         return self.process_legal_files([str(path) for path in paths], operationId, use_cache=False)
 
     def check_legal_source_on_entry(self, operationId: str | None = None) -> None:
-        # A quick return to Home and back may overlap the preceding entry check.
+        from backend import main as backend_main
+
+        entry_started = time.perf_counter_ns()
         with self._legal_entry_lock:
             legal_startup_restored.wait()
+            startup_check = _legal_startup_source_check
+            # Reuse only a source check that started after this entry was requested.
+            if startup_check and entry_started <= startup_check[0] and startup_check[1] == getattr(backend_main.legal_store, "revision", None):
+                return
             self._check_saved_legal_source(operationId)
 
     def _check_saved_legal_source(self, operation_id: str | None) -> None:
@@ -1261,6 +1118,9 @@ def install_excel_download_extension_guard(browser_class):
 
 
 def main() -> None:
+    if sys.platform == "win32":
+        from windows_window_frame import enable_per_monitor_dpi
+        enable_per_monitor_dpi()
     metrics = StartupMetrics()
     metrics.mark("process-started")
     single_instance = SingleInstance()

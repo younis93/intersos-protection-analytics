@@ -10,7 +10,7 @@ from backend.duplicate_exclusions import DuplicateExclusionRegistry
 from backend.legal_platform import LegalStore, REVIEW_FINDING_ARABIC
 
 
-RULE = "Beneficiary below 18 with legal counselling"
+RULE = "Beneficiary below 15 with legal counselling"
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def store(monkeypatch, request):
 
     monkeypatch.setattr(legal_platform, "date", Today)
     dob_header = getattr(request, "param", "Date of Birth")
-    births = ["21/10/2026", "22/10/2008", "21/10/2008", "20/10/2000", "", "bad", "22/10/2026", "01/01/2012"]
+    births = ["21/10/2026", "22/10/2011", "21/10/2011", "20/10/2009", "", "bad", "22/10/2026", "01/01/2012"]
     beneficiaries = pd.DataFrame({
         "Case ID": [f"B{i}" for i in range(8)],
         "Name (Filter Color Red)": [f"Beneficiary {i}" for i in range(8)],
@@ -54,9 +54,9 @@ def test_current_age_and_linked_birth_dates(store):
     rows = {row["serviceId"]: row for row in result["rows"]}
     assert set(rows) == {"S0", "S1", "S8", "S9"}
     assert rows["S0"]["beneficiaryAge"] == 0
-    assert rows["S1"]["beneficiaryAge"] == 17
+    assert rows["S1"]["beneficiaryAge"] == 14
     assert rows["S1"]["name"] == "Beneficiary 1"
-    assert rows["S1"]["dateOfBirth"] == "22/10/2008"
+    assert rows["S1"]["dateOfBirth"] == "22/10/2011"
     assert rows["S1"]["caseId"] == "B1"
     assert rows["S1"]["assessmentId"] == "A1"
     assert rows["S1"]["requestedServiceTypes"] == "Legal Representation"
@@ -92,7 +92,7 @@ def test_export_includes_age_evidence_and_obeys_filters(store):
     assert {row["Date of service"].strftime("%d/%m/%Y") for row in rows} == {"01/02/2026", "01/03/2026"}
     assert len(rows) == 2
     assert {row["Service"] for row in rows} == {"S8", "S9"}
-    assert all(str(row["Current age"]) == "17" for row in rows)
+    assert all(str(row["Current age"]) == "14" for row in rows)
     assert all(row["نتيجة المراجعة"] == REVIEW_FINDING_ARABIC[RULE] for row in rows)
     assert all(row["Type of Service Provided"] for row in rows)
     assert all(row["Date of birth"] for row in rows)

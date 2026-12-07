@@ -1,7 +1,8 @@
 import {koboThemeColor,currentKoboTheme} from './koboThemeColors';
-import {resolveKoboColors} from './koboCustomizeOptions';
+import {koboPalettes,resolveKoboColors} from './koboCustomizeOptions';
 import type {Theme} from './types';
 import type {KoboQuestionSettings,KoboResult} from './koboTypes';
+import type {KoboChartPanel} from './koboChartDensity';
 
 export type KoboMarkTarget={answer:string;breakdown?:string};
 export function markTargetFromPoint(result:KoboResult,customdata:unknown):KoboMarkTarget|null{
@@ -11,11 +12,21 @@ export function markTargetFromPoint(result:KoboResult,customdata:unknown):KoboMa
  if(typeof data[4]==='string'&&!result.breakdowns.some(column=>column.id===data[4]))return null;
  return {answer:data[3],...(typeof data[4]==='string'?{breakdown:data[4]}:{})};
 }
-export const markColorKey=(result:KoboResult,target:KoboMarkTarget)=>JSON.stringify([(result.breakdownFields||[]).map(field=>field.id),target.breakdown??null,target.answer]);
+export function sourceMarkTarget(result:KoboResult,target:KoboMarkTarget):KoboMarkTarget{
+ return result.chartAxesSwitched&&target.breakdown!==undefined?{answer:target.breakdown,breakdown:target.answer}:target;
+}
+export const markColorKey=(result:KoboResult,target:KoboMarkTarget)=>{
+ const source=sourceMarkTarget(result,target);
+ return JSON.stringify([(result.breakdownFields||[]).map(field=>field.id),source.breakdown??null,source.answer]);
+};
 export const usesPointColor=(result:KoboResult)=>result.breakdowns.length>0||result.chart==='line';
-export function markColor(result:KoboResult,target:KoboMarkTarget,theme:Theme=currentKoboTheme()){
+export const supportsAllBarsColor=(chart:KoboResult['chart'])=>chart==='bar'||chart==='column'||chart==='histogram';
+export const activeAllBarsColor=(result:KoboChartPanel)=>!result.answerStack&&!result.stackedAnswers&&supportsAllBarsColor(result.sourceChart??result.chart)?result.allBarsColor:null;
+export function markColor(result:KoboChartPanel,target:KoboMarkTarget,theme:Theme=currentKoboTheme()){
+ const allBarsColor=activeAllBarsColor(result);
+ if(allBarsColor)return allBarsColor;
  const override=result.pointColors?.[markColorKey(result,target)];
- if(usesPointColor(result)&&override)return override;
+ if(!result.stackedAnswers&&usesPointColor(result)&&override)return override;
  if(target.breakdown!==undefined)return result.colors[target.breakdown]||koboThemeColor(target.breakdown,theme);
  if(result.chart==='line')return result.colors.series||koboThemeColor('series',theme);
  return result.colors[target.answer]||koboThemeColor(target.answer,theme);
@@ -26,4 +37,9 @@ export function editMarkColor(result:KoboResult,cfg:KoboQuestionSettings,target:
  if(color===null)delete map[key];else map[key]=color;
  return next;
 }
-export const resultWithColors=(result:KoboResult,cfg:KoboQuestionSettings,theme:Theme=currentKoboTheme()):KoboResult=>({...result,colors:resolveKoboColors(result,cfg.palette,cfg.colors,theme),pointColors:cfg.pointColors||{}});
+export function resultWithColors(result:KoboChartPanel,cfg:KoboQuestionSettings,theme:Theme=currentKoboTheme()):KoboChartPanel{
+ const ramp=result.chart==='heatmap'&&cfg.palette!=='Blue'
+  ?koboPalettes.find(option=>option.name===cfg.palette&&option.byValue)?.colors
+  :undefined;
+ return {...result,colors:resolveKoboColors(result,cfg.palette,cfg.colors,theme),heatmapRamp:ramp,pointColors:cfg.pointColors||{},allBarsColor:cfg.allBarsColor};
+}

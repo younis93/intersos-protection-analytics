@@ -1,0 +1,59 @@
+.file-tools .file-tools-content { padding-top: 16px; }
+.file-tools .sidebar nav .file-tools-mobile-home { display: none; }
+.file-compression button svg { width: 16px; height: 16px; }
+.file-compression .ld-compression-options { margin-top: 6px; }
+.file-compression .compression-output-options { margin-top: 14px; }
+.compression-output-options label:has(input:disabled) { cursor: default; opacity: .68; }
+.file-compression .compression-heading { justify-content: flex-start; align-items: center; gap: 14px; }
+.compression-heading-icon {
+  display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 12px;
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 11%, transparent);
+}
+.compression-heading-icon svg { width: 21px; height: 21px; }
+.compression-file-setup { display: grid; gap: 12px 18px; margin-block: 12px; }
+.compression-file-setup:has(.compression-file-settings) { grid-template-columns: minmax(0, 1fr) minmax(250px, 32%); }
+.compression-file-setup .ld-upload-trigger { height: 100%; }
+.compression-file-settings { display: grid; align-content: center; gap: 12px; min-width: 0; }
+.compression-file-settings .ld-note { margin: 0; }
+@media(max-width: 760px) {
+  .compression-file-setup:has(.compression-file-settings) { grid-template-columns: minmax(0, 1fr); }
+}
+.file-compression .ld-panel-heading + .ld-toolbar { margin: 12px 0; }
+.file-compression .ld-toolbar > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.file-compression-table { width: 100%; min-width: 690px; border-collapse: collapse; font-size: .84rem; }
+.file-compression-table th, .file-compression-table td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
+.file-compression-table th { color: var(--muted); font-size: .74rem; }
+.file-compression-table td:first-child { width: 1%; text-align: center; }
+.file-compression-table td:nth-child(3), .file-compression-table td:nth-child(4) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.file-compression-table td:last-child { width: 1%; }
+.file-compression-table tr:last-child td { border-bottom: 0; }
+.file-compression-table .compression-file { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+.compression-file svg { width: 16px; height: 16px; flex: none; color: var(--blue); }
+.file-compression-table [data-unavailable="true"] .compression-file svg { color: var(--muted); }
+.file-compression-table .compression-filename { display: block; max-width: 35ch; overflow-wrap: anywhere; }
+.file-compression-table .compression-detail { display: block; color: var(--muted); margin-top: 3px; max-width: 48ch; }
+.compression-status {
+  display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 3px 8px;
+  font-size: .75rem; font-weight: 650; white-space: nowrap; color: var(--muted);
+}
+.compression-status:is([data-status="ready"], [data-status="processing"], [data-status="compressed"], [data-status="converted"], [data-status="replaced"]) {
+  color: var(--blue); background: color-mix(in srgb, var(--blue) 9%, transparent);
+  border-color: color-mix(in srgb, var(--blue) 22%, transparent);
+}
+.compression-status:is([data-status="unsupported"], [data-status="failed"]) {
+  border-color: color-mix(in srgb, var(--warning, #b7791f) 40%, transparent);
+  background: color-mix(in srgb, var(--warning, #b7791f) 10%, transparent);
+}
+.compression-batch .compression-remove { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 3px; }
+.compression-batch .compression-error { margin-bottom: 10px; }
+.file-compression-table .compression-copy .soft { margin-top: 6px; }
+.compression-result-actions { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.compression-result-actions .soft { white-space: nowrap; }
+.file-compression-table a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.file-compression-table a svg { width: 16px; height: 16px; }
+.file-compression .ld-table-wrap { overflow: auto; }
+@media(max-width: 900px) {
+  .file-tools .sidebar nav .file-tools-mobile-home { display: grid; }
+  .file-tools .sidebar nav button > span { display: block; font-size: 10px; }
+  .file-tools .file-tools-content { padding: 12px 12px 94px; }
+}

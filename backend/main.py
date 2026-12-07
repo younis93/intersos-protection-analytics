@@ -10,6 +10,7 @@ import secrets
 import socket
 import sys
 import unicodedata
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Any, Literal
@@ -32,11 +33,16 @@ from .file_security import safe_spreadsheet_value, validate_xlsx_archive
 from .duplicate_exclusions import DuplicateExclusionRegistry
 from .indicator_reporting import build_indicator_report, build_indicator_workbook, build_narrative_workbook
 from .indicator_reconciliation import IndicatorMasterWorkbook, build_reconciliation_workbook, reconcile as reconcile_indicators
+from .activity_info_workbook import parse_activity_info_workbook
+from .legal_workspace import app_data_dir, atomic_bytes
 from . import updater
 from .home_weather import read_home_weather
 from .import_progress import legal_import_tracker, ImportBusyError, ImportCancelled
 from .static_cache import static_cache_policy
 from .legal_page_cache import page as cache_legal_page
+from .legal_download_api import close_queue as close_legal_downloads, router as legal_download_router
+from .local_file_compression import router as local_compression_router
+from .pdf_editor import router as pdf_editor_router
 from .column_filters import ColumnFilter, apply_column_filters, value_page
 
 
@@ -237,12 +243,37 @@ def load_initial_indicator_master() -> None:
 if os.getenv("INTERSOS_DEFER_LEGAL_LOAD", "").lower() not in {"1", "true", "yes"}:
     load_initial_indicator_master()
 
-app = FastAPI(title="Iraq Data Analysis API", version="1.0.0")
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        close_legal_downloads()
+
+
+app = FastAPI(title="Iraq Data Analysis API", version="1.0.0", lifespan=app_lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.include_router(legal_download_router)
+app.include_router(local_compression_router)
+app.include_router(pdf_editor_router)
+app.state.legal_download_workspace = lambda: legal_store
 
 
 @app.middleware("http")
 async def prevent_stale_api_state(request, call_next):
+    path = request.url.path.split('/')
+    if path[:4] == ['', 'api', 'legal', 'downloads'] or path[:3] == ['', 'api', 'pdf-editor']:
+        origin = request.headers.get('origin')
+        local_origins = {str(request.base_url).rstrip('/'), 'http://localhost:5173', 'http://127.0.0.1:5173'}
+        if request.url.hostname not in {'localhost', '127.0.0.1', '::1'} or (origin and origin not in local_origins):
+            return Response(status_code=403, content='File tools are available in the local application.', headers={'Cache-Control': 'no-store'})
+    if path[:3] == ['', 'api', 'assistant'] or (len(path) == 6 and path[-1] == 'assistant' and path[2] in {'custom', 'kobo'}):
+        host = request.url.hostname
+        origin = request.headers.get('origin')
+        local_origins = {str(request.base_url).rstrip('/'), 'http://localhost:5173', 'http://127.0.0.1:5173'}
+        if host not in {'localhost', '127.0.0.1', '::1'} or (origin and origin not in local_origins):
+            return Response(status_code=403, content="The assistant is available in the local application.",
+                            headers={"Cache-Control": "no-store"})
     if request.url.path.startswith("/api/") and LOCAL_SESSION_TOKEN:
         supplied_token = request.cookies.get(SESSION_COOKIE, "")
         if not secrets.compare_digest(supplied_token, LOCAL_SESSION_TOKEN):
@@ -344,6 +375,11 @@ class IndicatorReportRequest(BaseModel):
     quarters: list[str] = []
     months: list[str] = []
     communityTypes: list[str] = []
+
+
+class IndicatorReconciliationRequest(IndicatorReportRequest):
+    differencesOnly: bool = False
+    aggregateMonths: bool = False
 
 
 class IndicatorSourceRecord(BaseModel):
@@ -898,7 +934,7 @@ def legal_explorer_export(export_format:str,request:LegalQuery):
 @app.post("/api/legal/case")
 @cache_legal_page(lambda: require_legal_store())
 def legal_case(request: CaseQuery):
-    try: return require_legal_store().case(request.query,request.filters,20,request.viewMode,request.page,request.pageSize,request.sortColumn,request.sortDirection,request.columns,column_filters=request.columnFilters)
+    try: return require_legal_store().case(request.query,request.filters,20,request.viewMode,request.page,request.pageSize,request.sortColumn,request.sortDirection,request.columns,column_filters=request.columnFilters,case_ids=request.caseIds)
     except ValueError as exc: raise HTTPException(400,str(exc)) from exc
 
 
@@ -1106,6 +1142,40 @@ def legal_indicators_narrative_export(request:IndicatorReportRequest):
     return Response(payload,media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":'attachment; filename="indicator-narrative-report.xlsx"'})
 
 
+@app.get("/api/legal/indicators/activity-info/workbook")
+def activity_info_workbook():
+    stored = app_data_dir() / "activity-info-reference.json"
+    if stored.is_file():
+        try:
+            return json.loads(stored.read_bytes())
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, "Unable to read the saved Activity Info export. Upload the workbook again.") from exc
+    source = LEGAL_SAMPLE / "2026_UNHCR_AI.xlsx"
+    if source.is_file():
+        try:
+            return parse_activity_info_workbook(source.read_bytes(), source.name)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+    return None
+
+
+@app.post("/api/legal/indicators/activity-info/workbook")
+async def upload_activity_info_workbook(file: UploadFile = File(...)):
+    try:
+        if not file.filename or not file.filename.lower().endswith(".xlsx"):
+            raise HTTPException(400, "Choose an .xlsx Activity Info export.")
+        raw = await read_upload_limited(file)
+        parsed = await run_in_threadpool(parse_activity_info_workbook, raw, file.filename)
+        await run_in_threadpool(atomic_bytes, app_data_dir() / "activity-info-reference.json", json.dumps(parsed).encode())
+        return parsed
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, "Unable to save the Activity Info export.") from exc
+    finally:
+        await file.close()
+
+
 def load_indicator_master_path(path: Path) -> dict[str, Any]:
     global indicator_master, indicator_master_restore_error
     candidate = IndicatorMasterWorkbook.from_path(path)
@@ -1160,7 +1230,7 @@ def require_indicator_master() -> IndicatorMasterWorkbook:
 
 
 @app.post("/api/legal/indicators/reconciliation")
-def indicator_reconciliation(request: IndicatorReportRequest):
+def indicator_reconciliation(request: IndicatorReconciliationRequest):
     try:
         store = require_legal_store()
         _, prepared = store.indicator_preparation()
@@ -1172,7 +1242,7 @@ def indicator_reconciliation(request: IndicatorReportRequest):
 
 
 @app.post("/api/legal/indicators/reconciliation/export")
-def indicator_reconciliation_export(request: IndicatorReportRequest):
+def indicator_reconciliation_export(request: IndicatorReconciliationRequest):
     result = indicator_reconciliation(request)
     payload = build_reconciliation_workbook(result)
     return Response(payload, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="indicator-reporting-check.xlsx"'})
@@ -1260,6 +1330,11 @@ app.include_router(make_custom_router(_custom_store))
 _custom_services = make_kobo_router(_custom_store, prefix='/api/custom')
 _custom_services.routes = [route for route in _custom_services.routes if '/imports/' not in route.path and route.path != '/api/custom/projects/{pid}/review']
 app.include_router(_custom_services)
+
+from .local_assistant import router as assistant_router
+app.include_router(assistant_router)
+from .assistant_templates import router as assistant_template_router
+app.include_router(assistant_template_router)
 
 if STATIC_DIR.exists():
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="dashboard")

@@ -33,6 +33,55 @@ def test_optional_files_are_not_required_and_cleanup_is_applied():
     assert dates[1]["Date of Identification / تاريخ التحديد"]=="01/02/2026"
 
 
+def test_beneficiary_birth_date_matches_identification_or_creation_day():
+    rule = "Date of birth matches identification or creation date"
+    payload = required_payload()
+    payload["beneficiaries"] = csv(**{
+        "Case ID": ["identification", "creation", "both", "different", "blank", "invalid", "incomplete"],
+        "Name (Filter Color Red)": [""] * 7,
+        "DoB": ["02/01/2026", "03/02/2026", "2026-04-03", "03/04/2026", "", "2026-13-01", "2026"],
+        "Date of Identification": ["2026-01-02", "04/02/2026", "03/04/2026", "04/03/2026", "", "13/01/2026", "01/01/2026"],
+        "Created On": ["", "2026-02-03T01:30:00+03:00", "2026-04-03 08:30:00", "2026-03-04", "", "invalid", "2026"],
+    })
+    store = LegalStore.from_files(payload, "birth date matches", use_cache=False)
+    review = store.review("beneficiaries", rule=rule)
+    assert review["ruleCounts"][rule] == review["total"] == 3
+    assert {row["caseId"]: row["detail"] for row in review["rows"]} == {
+        "identification": "Date of birth matches Date of Identification.",
+        "creation": "Date of birth matches Created On.",
+        "both": "Date of birth matches Date of Identification and Created On.",
+    }
+    both = next(row for row in review["rows"] if row["caseId"] == "both")
+    assert both["dateOfBirth"] == both["identificationDate"] == both["createdOn"] == "03/04/2026"
+
+    book = load_workbook(io.BytesIO(store.review_export("beneficiaries", selected_rules=[rule])))
+    rows = list(book.active.values)
+    assert len(rows) == 4
+    assert {"Date of birth", "Date of Identification", "Created On"} <= set(rows[0])
+
+
+def test_beneficiary_birth_date_comparison_works_with_one_date_column():
+    rule = "Date of birth matches identification or creation date"
+    payload = required_payload()
+    payload["beneficiaries"] = csv(**{
+        "Case ID": ["B1"],
+        "Name (Filter Color Red)": [""],
+        "Date of Birth": ["02/01/2026"],
+        "Created On": ["2026-01-02 12:00:00"],
+    })
+    store = LegalStore.from_files(payload, "birth date and created on", use_cache=False)
+    assert store.review("beneficiaries", rule=rule)["total"] == 1
+
+    payload["beneficiaries"] = csv(**{
+        "Case ID": ["B1"],
+        "Name (Filter Color Red)": [""],
+        "Spouse DoB": ["02/01/2026"],
+        "Created On": ["2026-01-02 12:00:00"],
+    })
+    store = LegalStore.from_files(payload, "spouse date and created on", use_cache=False)
+    assert store.review("beneficiaries", rule=rule)["total"] == 0
+
+
 def test_representation_case_load_uses_service_status_and_the_correct_event_month():
     payload=required_payload()
     payload["legalservices"]=csv(**{
@@ -909,6 +958,9 @@ def test_case_search_resolves_case_assessment_and_service_ids():
     assert {item["beneficiary"]["Case ID"] for item in store.case("B1")["cases"]}=={"B1"}
     assert {item["beneficiary"]["Case ID"] for item in store.case("A2")["cases"]}=={"B1"}
     assert {item["beneficiary"]["Case ID"] for item in store.case("S1")["cases"]}=={"B1"}
+    exact, = store.case("", case_ids=["B1"])["cases"]
+    assert exact == store.case("B1")["cases"][0]
+    assert store.case("", case_ids=["B", "A2", "S1"])["cases"] == []
 
 
 def test_case_filters_cover_connected_datasets_with_contains_semantics():
@@ -1934,6 +1986,13 @@ def test_closed_service_assessment_closure_request_groups_and_export(include_col
     assert result["total"]==6
     requested={row["assessmentId"] for row in result["rows"] if row["requestForClosedStatus"].strip().casefold()=="yes"}
     assert requested==({"C0","C1"} if include_column else set())
+    yes_title=f"{rule} (Closure requested by lawyer)"
+    no_title=f"{rule} (Closure not requested by lawyer)"
+    assert result["closureRuleCounts"]=={yes_title:len(requested),no_title:6-len(requested)}
+    only_no=load_workbook(io.BytesIO(store.review_export("assessments",selected_rules=[no_title])))
+    assert only_no.active.cell(1,1).value==no_title
+    assert len(only_no.active.tables)==1
+
     book=load_workbook(io.BytesIO(store.review_export("assessments",selected_rules=[rule])))
     assert book.sheetnames==["North Iraq"]
     sheet=book.active

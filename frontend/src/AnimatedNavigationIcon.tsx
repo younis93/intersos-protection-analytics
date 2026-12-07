@@ -4,7 +4,7 @@ import type {LegalPage} from './legalPageMetadata';
 import {navigationIconNodes,type NavigationIconStyle} from './navigationIconNodes';
 import './navigationIcons.css';
 
-type PartMotion='assemble'|'rise'|'tilt'|'call'|'settle'|'confirm'|'handle'|'flap'|'send'|'close'|'pulse'|'tap'|'grow'|'compose'|'row'|'sweep'|'signal'|'double-signal'|'none';
+type PartMotion='assemble'|'rise'|'tilt'|'call'|'settle'|'confirm'|'handle'|'flap'|'send'|'close'|'pulse'|'tap'|'grow'|'compose'|'row'|'sweep'|'signal'|'double-signal'|'download-drop'|'none';
 interface IconPart {name:string;nodes:number[];motion:PartMotion;delay?:number;duration?:number;origin?:string;echo?:boolean}
 interface IconMotion {style:NavigationIconStyle;parts:IconPart[]}
 const part=(name:string,nodes:number[],motion:PartMotion,delay=0,extra:Partial<IconPart>={}):IconPart=>({name,nodes,motion,delay,duration:480,...extra});
@@ -47,6 +47,13 @@ export const sectionIconMotions:Record<NavigationIconStyle,IconMotion>={
   'chart-column-increasing':navigationIconMotions.indicators,
   'table-properties':navigationIconMotions.explorer,
   search:navigationIconMotions.cases,
+  'folder-down':{style:'folder-down',parts:[
+    part('folder',[0],'none'),
+    part('arrow',[1,2],'download-drop',0,{duration:1120}),
+  ]},
+  download:{style:'download',parts:[part('arrow',[0,2],'assemble'),part('tray',[1],'settle',90)]},
+  archive:{style:'archive',parts:[part('box',[1,2],'assemble'),part('lid',[0],'settle',90)]},
+  'file-pen-line':{style:'file-pen-line',parts:[part('page',[1,2,3],'assemble'),part('pen',[0],'settle',90)]},
   'check-check':{style:'check-check',parts:[part('first-check',[0],'confirm'),part('second-check',[1],'confirm',100)]},
   'chart-column':{style:'chart-column',parts:[part('axes',[0],'none'),...[3,2,1].map((node,index)=>part(`bar-${index}`,[node],'grow',index*60,{origin:'50% 71%'}))]},
   backpack:{style:'backpack',parts:[part('bag',[0,4],'settle'),part('pocket',[1,2,3],'assemble',100)]},

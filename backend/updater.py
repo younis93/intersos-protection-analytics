@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
+import logging
 import os
+import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -18,12 +22,32 @@ from urllib.parse import urlparse
 from .version import APP_VERSION, DEFAULT_GITHUB_REPOSITORY
 from .process_launch import launch_independent_process
 
+logger = logging.getLogger(__name__)
 REPOSITORY = os.getenv("INTERSOS_GITHUB_REPOSITORY", DEFAULT_GITHUB_REPOSITORY).strip()
 SIGNING_CERTIFICATE_THUMBPRINT = "C4F1B12A3BCCC73BEF903FA3796304CF0E67670D"
 ENABLED = "/" in REPOSITORY and not REPOSITORY.startswith("YOUR_")
 _lock = threading.Lock()
 _state: dict[str, Any] = {"phase": "idle", "progress": 0, "error": None, "downloadedBytes": 0, "totalBytes": 0}
 _available: dict[str, Any] | None = None
+
+_standalone = False
+_temp_prefix = "intersos-update-"
+_prepare_restart = None
+_restart_failed = None
+
+
+def configure_download_attachment(version, repository, prepare_restart, restart_failed):
+    global APP_VERSION, REPOSITORY, ENABLED, _standalone, _temp_prefix, _prepare_restart, _restart_failed
+    APP_VERSION, REPOSITORY = version, repository
+    ENABLED = bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repository)) and bool(getattr(sys, "frozen", False))
+    _standalone = True
+    _temp_prefix = "download-attachment-update-"
+    _prepare_restart, _restart_failed = prepare_restart, restart_failed
+
+
+def _installer_name(version):
+    return f"Download-Attachment-Setup-{version}.exe" if _standalone else "INTERSOS-Legal-Platform-Setup.exe"
+
 
 UPDATE_RUNNER = r'''param(
     [Parameter(Mandatory=$true)][int]$ApplicationProcessId,
@@ -133,7 +157,7 @@ def _version(value: str) -> tuple[int, ...]:
     return tuple(int(part) for part in clean.split("."))
 
 
-def _json(url: str) -> dict[str, Any]:
+def _json(url: str) -> Any:
     request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "INTERSOS-Legal-Platform"})
     with urllib.request.urlopen(request, timeout=12) as response:
         return json.load(response)
@@ -144,17 +168,47 @@ def check() -> dict[str, Any]:
     base = {"enabled": ENABLED, "currentVersion": APP_VERSION, "available": False}
     if not ENABLED:
         return {**base, "message": "Update repository is not configured."}
+    _available = None
     try:
         manifest = _json(f"https://github.com/{REPOSITORY}/releases/latest/download/update.json")
         required = {"version", "installerUrl", "sha256", "publishedAt", "sizeBytes"}
-        size_bytes = manifest.get("sizeBytes")
-        if not required.issubset(manifest) or len(str(manifest["sha256"])) != 64 or isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes <= 0:
+        if not isinstance(manifest, dict) or not required.issubset(manifest):
             raise ValueError("Invalid update manifest")
-        available = _version(str(manifest["version"])) > _version(APP_VERSION)
-        _available = manifest if available else None
-        return {**base, "available": available, "latestVersion": manifest["version"], "notes": manifest.get("notes", ""), "publishedAt": manifest["publishedAt"], "sizeBytes": size_bytes}
-    except (OSError, ValueError, KeyError, urllib.error.URLError) as exc:
-        return {**base, "message": f"Unable to check for updates: {exc}"}
+        size_bytes = manifest["sizeBytes"]
+        if (
+            not isinstance(manifest["version"], str)
+            or not isinstance(manifest.get("notes", ""), str)
+            or len(str(manifest["sha256"])) != 64
+            or type(size_bytes) is not int
+            or size_bytes <= 0
+        ):
+            raise ValueError("Invalid update manifest")
+        if _standalone:
+            version = manifest["version"]
+            base_url = f"https://github.com/{REPOSITORY}/releases/download/v{version}/"
+            if not re.fullmatch(r"\d+\.\d+\.\d+", version) or manifest["installerUrl"] != base_url + _installer_name(version):
+                raise ValueError("Invalid Download Attachment release")
+        available = _version(manifest["version"]) > _version(APP_VERSION)
+    except urllib.error.HTTPError as exc:
+        if _standalone and exc.code == 404:
+            return {**base, "checkFailed": True, "message": "The Download Attachment update feed is not published yet."}
+        logger.warning("Update manifest request failed: HTTP %s", exc.code)
+        return {**base, "checkFailed": True, "message": "GitHub could not provide release information. Try again in a few minutes."}
+    except (OSError, http.client.HTTPException) as exc:
+        logger.warning("Update manifest connection failed: %s", exc)
+        reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        if isinstance(reason, TimeoutError):
+            message = "GitHub took too long to respond. Check your internet connection and try again."
+        elif isinstance(reason, ssl.SSLError):
+            message = "A secure connection to GitHub could not be established. Contact IT if this continues."
+        else:
+            message = "The app couldn’t reach GitHub. Check your internet connection and try again."
+        return {**base, "checkFailed": True, "message": message}
+    except ValueError as exc:
+        logger.warning("Invalid update manifest: %s", exc)
+        return {**base, "checkFailed": True, "message": "GitHub returned invalid release information. Try again later."}
+    _available = manifest if available else None
+    return {**base, "available": available, "latestVersion": manifest["version"], "notes": manifest.get("notes", ""), "publishedAt": manifest["publishedAt"], "sizeBytes": size_bytes}
 
 
 def status() -> dict[str, Any]:
@@ -187,7 +241,7 @@ def _installer_command(target: Path, install_directory: Path | None = None, log_
 
 def _write_update_runner(target: Path) -> Path:
     runner = target.with_name("run-update.ps1")
-    runner.write_text(UPDATE_RUNNER, encoding="utf-8-sig")
+    runner.write_text(UPDATE_RUNNER.replace("Iraq Data Analysis", "Download Attachment") if _standalone else UPDATE_RUNNER, encoding="utf-8-sig")
     return runner
 
 
@@ -248,7 +302,7 @@ def _start_update_runner(command: list[str], target: Path) -> subprocess.Popen:
 
 def _cleanup_stale_downloads() -> None:
     cutoff = time.time() - 24 * 60 * 60
-    for directory in Path(tempfile.gettempdir()).glob("intersos-update-*"):
+    for directory in Path(tempfile.gettempdir()).glob(_temp_prefix + "*"):
         try:
             if directory.is_dir() and directory.stat().st_mtime < cutoff:
                 shutil.rmtree(directory)
@@ -273,12 +327,13 @@ def _has_expected_signature(output: str) -> bool:
 
 
 def _download_and_install(manifest: dict[str, Any]) -> None:
+    prepared = False
     try:
         _cleanup_stale_downloads()
         url = str(manifest["installerUrl"])
         if not _trusted_installer_url(url):
             raise ValueError("Untrusted installer URL")
-        target = Path(tempfile.mkdtemp(prefix="intersos-update-")) / "INTERSOS-Legal-Platform-Setup.exe"
+        target = Path(tempfile.mkdtemp(prefix=_temp_prefix)) / _installer_name(manifest["version"])
         request = urllib.request.Request(url, headers={"User-Agent": "INTERSOS-Legal-Platform"})
         total = int(manifest["sizeBytes"])
         _set(phase="downloading", progress=1, error=None, downloadedBytes=0, totalBytes=total)
@@ -308,6 +363,9 @@ def _download_and_install(manifest: dict[str, Any]) -> None:
             if not _has_expected_signature(signature.stdout):
                 target.unlink(missing_ok=True)
                 raise ValueError("The update installer is not signed by the expected INTERSOS certificate")
+        if _prepare_restart is not None:
+            _prepare_restart()
+            prepared = True
         _set(phase="installing", progress=98)
         if os.name == "nt" and getattr(sys, "frozen", False):
             command = _relaunch_command(target, Path(sys.executable), str(manifest["version"]), os.getpid())
@@ -319,6 +377,8 @@ def _download_and_install(manifest: dict[str, Any]) -> None:
             time.sleep(3)
             os._exit(0)
     except Exception as exc:
+        if prepared and _restart_failed is not None:
+            _restart_failed()
         _set(phase="error", error=str(exc))
 
 

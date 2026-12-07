@@ -12,11 +12,19 @@ export function SearchField({value,onChange,label,placeholder=label,clearable=fa
 
 export function pageCount(total:number,pageSize:number){return Math.max(1,Math.ceil(total/Math.max(1,pageSize)))}
 
-export function Pager({page,total,onChange,compact=false,iconOnly=false,pageSize=100,variant='legal'}:{page:number;total:number;onChange:(page:number)=>void;compact?:boolean;iconOnly?:boolean;pageSize?:number;variant?:'legal'|'explorer'|'reconciliation'}){
+export function Pager({page,total,onChange,compact=false,iconOnly=false,pageSize=100,variant='legal',jump=false}:{page:number;total:number;onChange:(page:number)=>void;compact?:boolean;iconOnly?:boolean;pageSize?:number;variant?:'legal'|'explorer'|'reconciliation';jump?:boolean}){
   const pages=pageCount(total,pageSize),previous=()=>onChange(Math.max(1,page-1)),next=()=>onChange(Math.min(pages,page+1));
+  const jumpField=useRef<HTMLInputElement>(null);
+  useLayoutEffect(()=>{if(jumpField.current)jumpField.current.value=String(page)},[page,jump]);
+  const commitPage=(input:HTMLInputElement)=>{
+    const target=/^\d+$/.test(input.value) ? Math.min(pages,Math.max(1,Number(input.value))) : page;
+    input.value=String(target);
+    if(target!==page)onChange(target);
+  };
   if(variant==='explorer')return <footer><span>Page {page} of {pages}</span><div><button className="soft" onClick={previous} disabled={page<=1}><ChevronLeft/>Previous</button><button className="soft" onClick={next} disabled={page>=pages}>Next<ChevronRight/></button></div></footer>;
   if(variant==='reconciliation')return <footer className="legal-pager"><button className="soft" disabled={page<=1} onClick={previous}><ChevronLeft/>Previous</button><span>Page {page} of {pages}</span><button className="soft" disabled={page>=pages} onClick={next}>Next<ChevronRight/></button></footer>;
-  return <div className={`legal-pager ${compact?'legal-pager-compact':''}`}><button className="soft" disabled={page<=1} onClick={previous} aria-label="Previous page" title="Previous page">{compact||iconOnly?<ChevronLeft/>:'Previous'}</button><span>Page {page} of {pages}</span><button className="soft" disabled={page>=pages} onClick={next} aria-label="Next page" title="Next page">{compact||iconOnly?<ChevronRight/>:'Next'}</button></div>;
+  return <div className={`legal-pager ${compact?'legal-pager-compact':''}`}><button className="soft" disabled={page<=1} onClick={previous} aria-label="Previous page" title="Previous page">{compact||iconOnly?<ChevronLeft/>:'Previous'}</button>{jump ? <label className="ld-pager-jump">Page <input ref={jumpField} type="text" inputMode="numeric" aria-label="Go to page" defaultValue={page} size={String(pages).length}
+    onBlur={event=>commitPage(event.currentTarget)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();commitPage(event.currentTarget)}if(event.key==='Escape')event.currentTarget.value=String(page)}}/><span>of {pages.toLocaleString()}</span></label> : <span>Page {page} of {pages}</span>}<button className="soft" disabled={page>=pages} onClick={next} aria-label="Next page" title="Next page">{compact||iconOnly?<ChevronRight/>:'Next'}</button></div>;
 }
 
 export function SortableHeader({direction,onSort,children,buttonProps,filterControl,filterColumn,...props}:ComponentPropsWithoutRef<'th'>&{direction?:'asc'|'desc';onSort:()=>void;buttonProps?:ComponentPropsWithoutRef<'button'>;filterControl?:RecordFilterControl;filterColumn?:FilterColumn}){

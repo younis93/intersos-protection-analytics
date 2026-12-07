@@ -2,7 +2,13 @@
 import math
 from decimal import Decimal,ROUND_HALF_UP
 
-MODES={'grand-total':'% of Grand Total','column-total':'% of Column Total','row-total':'% of Row Total','breakdown-group':'% within breakdown group','legacy-respondents':'% of Respondents'}
+from .kobo_percentages import display_percentages
+
+MODES={'grand-total':'% of Grand Total','column-total':'% of Column Total','row-total':'% of Row Total','breakdown-group':'% within breakdown group','legacy-respondents':'% of Respondents','visible-selections':'% of visible selections'}
+
+def uses_additive_answer_scope(cfg):
+    return cfg.percentageMode != 'legacy-respondents' and (
+        not cfg.calculation or cfg.calculation.operation in {'count', 'sum'})
 
 def percentage(numerator, denominator):
     return numerator / denominator * 100 if numerator is not None and denominator else None
@@ -13,6 +19,29 @@ def put_percent(cell, numerator, denominator, decimals):
     cell['displayPercent'] = float(Decimal(str(cell['percent'])).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)) if cell['percent'] is not None else None
 
 
+def apply_answer_filter_percentages(result, matched, eligible, matched_columns, selections):
+    decimals = result.get('percentageDecimals', 0)
+    for row in result['rows']:
+        for cell in [row, *row.get('series', [])]:
+            put_percent(cell, cell['count'], eligible, decimals)
+    for column in result['breakdowns']:
+        count = matched_columns.get(tuple(column['values']), 0)
+        column.update(totalCount=count, totalPercent=percentage(count, eligible))
+    for series in (result.get('trend') or {}).get('series', []):
+        for point in series['points']:
+            put_percent(point, point.get('count'), eligible, decimals)
+    result.update(
+        percentageMode='answer-filter',
+        percentageSummary={'numerator': matched, 'denominator': eligible},
+        percentageBasis='% of eligible responses matching selected answers',
+        pivotTotal={'count': matched, 'percent': percentage(matched, eligible), 'contributingCount': matched},
+        answerFilterSummary={'count': matched, 'denominator': eligible,
+                             'percent': percentage(matched, eligible), 'selections': selections},
+    )
+    if result['chart'] in {'pie', 'donut'}:
+        result['chart'] = 'bar'
+
+
 def value_totals(result, use_value, level):
     value_key = 'value' if use_value else 'count'
     def total(values):
@@ -20,6 +49,8 @@ def value_totals(result, use_value, level):
         return math.fsum(valid) if valid else None if use_value else 0
 
     rows, columns = result['rows'], result['breakdowns']
+    if result.get('percentageMode') == 'visible-selections':
+        rows = [row for row in rows if row['id'] != '__blank__']
     row_totals = {row['id']: total(cell.get(value_key) for cell in row.get('series', [])) if columns else row.get(value_key) for row in rows}
     by_column = {}
     for row in rows:
@@ -61,15 +92,27 @@ def apply_pivot_percentages(result, cfg, original=None):
     basis = value_totals(original, bool(measured), cfg.percentageGroupLevel) if original is not None else visible
     row_totals, column_totals, _, grand = visible
     for row in result['rows']:
+        if mode == 'visible-selections' and row['id'] == '__blank__':
+            for cell in [row, *row.get('series', [])]:
+                put_percent(cell, None, None, decimals)
+            continue
         row_base = basis[0].get(row['id']) if mode == 'row-total' else basis[3]
         for cell in row.get('series', []):
             base = row_base if mode == 'row-total' else column_base(mode, cell['id'], basis)
             put_percent(cell, cell.get(value_key), base, decimals)
         put_percent(row, row_totals[row['id']], row_base, decimals)
+    # Balance the displayed answer shares only when they cover the entire count base.
+    if not measured and mode in {'grand-total', 'visible-selections'} and grand and grand == basis[3]:
+        entries = [(row_id, int(count)) for row_id, count in row_totals.items()]
+        rounded = display_percentages(entries, int(grand), decimals)
+        for row in result['rows']:
+            if row['id'] in rounded:
+                row['displayPercent'] = rounded[row['id']]
     for column in result['breakdowns']:
         amount = column_totals[column['id']]
         column[total_key] = amount
         column['totalPercent'] = percentage(amount, column_base(mode, column['id'], basis))
+    result['percentageSummary'] = {'numerator': grand, 'denominator': basis[3]}
     result['pivotTotal'] = {value_key: grand, 'percent': percentage(grand, basis[3]),
         'contributingCount': (result.get('measureTotal') or {}).get('contributingCount', result['denominator'])}
     trend = result.get('trend')
@@ -80,5 +123,7 @@ def apply_pivot_percentages(result, cfg, original=None):
         for series, row in zip(trend['series'], nested['rows']):
             for point, cell in zip(series['points'], row['series']):
                 point.update(percent=cell['percent'], displayPercent=cell['displayPercent'])
-    result['percentageBasis'] = MODES[mode]+(f' · level {cfg.percentageGroupLevel}' if mode=='breakdown-group' else '')+' · '+('sum of values across answer selections' if measured else 'answer selections')
+    result['percentageBasis'] = MODES[mode] if mode == 'visible-selections' else MODES[mode]+(f' · level {cfg.percentageGroupLevel}' if mode=='breakdown-group' else '')+' · '+('sum of values across answer selections' if measured else 'answer selections')
+    if mode == 'visible-selections' and cfg.additiveAnswerScope == 'all':
+        result['percentageBasis'] = '% of all selections'
     return result

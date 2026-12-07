@@ -33,6 +33,7 @@ legalReviewExportUrl,
 restoreDuplicateExclusion
 } from "./api";
 import { formatProjectLabel } from './formatting';
+import { formatDisplayDate } from './dateFormat';
 import { checkedFilterValues } from './filterSelection';
 import { labels,LegalPage } from './legalPageMetadata';
 import { LegalScrollControls } from './LegalScrollControls';
@@ -43,6 +44,16 @@ import { ExcelDownloadButton } from './SelectionControls';
 import { RowSelectionCheckbox } from './TableControls';
 import type { DuplicateExclusion,LegalFlag,LegalReview } from "./types";
 import { ValueTable } from "./ValueTable";
+
+const CLOSURE_RULE = "Open assessment with all services closed";
+const BIRTH_DATE_MATCH_RULE = "Date of birth matches identification or creation date";
+export const closureReviewChoices = (counts: Record<string, number>, closureCounts: Record<string, number> = {}) =>
+  Object.entries(counts).flatMap(([rule, count]): [string, number][] => rule === CLOSURE_RULE
+    ? ["Closure requested by lawyer", "Closure not requested by lawyer"].map(label => {
+      const title = `${CLOSURE_RULE} (${label})`;
+      return [title, closureCounts[title] || 0];
+    }) : [[rule, count]]);
+const reviewBaseRule = (rule: string) => rule.startsWith(`${CLOSURE_RULE} (`) ? CLOSURE_RULE : rule;
 
 const DUPLICATE_RECHECK_NOTICE_MS = 20_000;
 
@@ -85,7 +96,7 @@ export const displayReviewRule = (rule: string) => rule === "Possible duplicate 
 export const announceLegalCopy = (value: string) => window.dispatchEvent(new CustomEvent<string>("legal-copy", { detail: value }));
 
 export const REVIEW_CHECK_METHODS: Record<string, { columns: string[]; logic: string }> = {
-  "Beneficiary below 18 with legal counselling": { columns: ["Date of Birth", "Type of Service Provided"], logic: "Flags each legal service that includes counselling for a beneficiary whose current age, calculated from a valid date of birth, is below 18. Includes services with other selected types and all service dates and statuses. Missing, invalid, and future birth dates are excluded; recorded Age is not used." },
+  "Beneficiary below 15 with legal counselling": { columns: ["Date of Birth", "Type of Service Provided"], logic: "Flags each legal service that includes counselling for a beneficiary whose current age, calculated from a valid date of birth, is below 15. Includes services with other selected types and all service dates and statuses. Missing, invalid, and future birth dates are excluded; recorded Age is not used." },
   "Duplicate detained-person name and caller match": { columns: ["Name of the detained person", "Name of the caller"], logic: "Compares both complete normalized names across separate hotline records. Both columns must match the same other record and neither may be blank. It does not compare the detained-person name against the caller name within a record. Each record appears once across the name-check tables: combined, exact duplicate, caller match, then similar name." },
   "Duplicate detained-person name": { columns: ["Name of the detained person"], logic: "Compares complete normalized nonblank detained-person names across all hotline records. Records with both names duplicated in the same other record are listed in the combined table." },
   "Similar detained-person name": { columns: ["Name of the detained person"], logic: "Compares the configured leading normalized characters, allowing 90% similarity when spelling variations are enabled. Records already listed in the combined, exact-duplicate, or caller-match table are omitted." },
@@ -98,6 +109,7 @@ export const REVIEW_CHECK_METHODS: Record<string, { columns: string[]; logic: st
   "Invalid contact number": { columns: ["Contact Number / Phone Number"], logic: "Keeps normalized phone numbers that are not blank, one digit, or 11 digits, after excluding configured system prefixes." },
   "Case without assessment": { columns: ["Case ID", "# total assessments"], logic: "Flags beneficiaries whose total assessment count is zero." },
   "Invalid age": { columns: ["Age", "Date of Birth", "Spouse DoB"], logic: "Flags missing, non-numeric, negative, or implausible age values, plus nonblank Spouse DoB values that are invalid or after today." },
+  [BIRTH_DATE_MATCH_RULE]: { columns: ["Date of Birth", "Date of Identification", "Created On"], logic: "Flags a beneficiary when their date of birth falls on the same calendar day as their identification date or record creation date. Blank and invalid dates are ignored." },
   "Marital status below 18": { columns: ["Marital Status", "Date of Birth"], logic: "Flags married beneficiaries whose current age calculated from date of birth is below 18." },
   "Spouse below 18": { columns: ["Marital Status", "Spouse DoB"], logic: "Flags partnered beneficiaries whose spouse current age calculated from Spouse DoB is below 18." },
   "Check Community Type vs Nationality": { columns: ["Community Type", "Nationality", "Project"], logic: "Checks permitted Community Type/Nationality combinations and the IDP AMAL Camp project requirement." },
@@ -252,9 +264,10 @@ export function FindingTable({
   };
   const sourceRows=(result?.rows||[]).filter((row)=>(!ignoreCourtVerdict || !/court verdict|\bother\b|اخرى/i.test(row.typeOfDocument||"")) && (closureRequestGroup === undefined || ((row.requestForClosedStatus || "").trim().toLowerCase() === "yes") === closureRequestGroup));
   const visibleRows=filterRecords(sourceRows,columnFilters,reviewFilterValue);
+  const displayReviewDate = (value?: string) => formatDisplayDate(value || "") || value || "-";
   const contactKey = (phone: string) => phone.replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit <= "٩" ? 0x660 : 0x6f0))).replace(/\D/g, "");
   const contactRecords = new Map<string, Set<string>>();
-  if (rule === "Possible duplicate name") {
+  if (rule === "Possible duplicate name" || rule === "Possible duplicate contact and name") {
     for (const row of sourceRows) {
       const phone = contactKey(row.phone || "");
       if (phone.length < 2) continue;
@@ -287,7 +300,8 @@ export function FindingTable({
     {rule === "Spouse below 18" && <><th>Spouse name</th><th>Spouse date of birth</th><th>Spouse current age</th></>}
     <th>Phone number</th>
     {dataset === "beneficiaries" && <th>Date of birth</th>}
-    {rule === "Beneficiary below 18 with legal counselling" && <><th>Date of birth</th><th>Current age</th><th>Date of service</th><th>Type of Service Provided</th><th>Assessment service needed</th></>}
+    {rule === BIRTH_DATE_MATCH_RULE && <><th>Date of Identification</th><th>Created On</th></>}
+    {rule === "Beneficiary below 15 with legal counselling" && <><th>Date of birth</th><th>Current age</th><th>Date of service</th><th>Type of Service Provided</th><th>Assessment service needed</th></>}
     {dataset === "legalhotlines" ? (
       <><th>Contact date</th><th>Caller name</th><th>Detained</th><th>Helpline referral</th><th>Priority</th>{hotlineSourceColumns.map((column) => <th key={column}>{column}</th>)}</>
     ) : dataset === "awareness" ? (
@@ -309,7 +323,7 @@ export function FindingTable({
         <strong>{r.lawyer || (dataset === "legalhotlines" ? "Not recorded" : "Unassigned")}</strong>
       </td>
       <td>{r.project ? formatProjectLabel(r.project) : "-"}</td>
-      {rule === "Case without assessment" && <><td>{r.createdOn || "-"}</td><td>{r.identificationDate || "-"}</td></>}
+      {rule === "Case without assessment" && <><td>{displayReviewDate(r.createdOn)}</td><td>{displayReviewDate(r.identificationDate)}</td></>}
       <td>{r.location || "-"}</td>{rule === "Detention Governorate mismatch" && <td>{r.detentionGovernorate || "Missing"}</td>}
       <td
         className={r.duplicateGroup ? `duplicate-name-cell ${r.nameMatchMode === "exact" ? "exact-duplicate-name" : "variation-duplicate-name"}` : ""}
@@ -325,19 +339,20 @@ export function FindingTable({
         {r.nameMatchMode === "exact" && <span className="exact-duplicate-badge" aria-hidden="true">Exact duplicate</span>}
       </td>
       {(rule === "Marital status below 18" || rule === "Spouse below 18") && <td>{r.maritalStatus || "-"}</td>}
-      {rule === "Spouse below 18" && <><td><strong>{r.spouseName || "Not provided"}</strong></td><td>{r.spouseDateOfBirth || "-"}</td><td>{r.spouseAge ?? "-"}</td></>}
-      <td className={(contactRecords.get(contactKey(r.phone || ""))?.size || 0) > 1 ? "duplicate-contact-cell exact-duplicate-name" : undefined}>
+      {rule === "Spouse below 18" && <><td><strong>{r.spouseName || "Not provided"}</strong></td><td>{displayReviewDate(r.spouseDateOfBirth)}</td><td>{r.spouseAge ?? "-"}</td></>}
+      <td className={rule === "Possible duplicate contact and name" || (contactRecords.get(contactKey(r.phone || ""))?.size || 0) > 1 ? "duplicate-contact-cell exact-duplicate-name" : undefined}>
         {r.phone || "-"}
-        {(contactRecords.get(contactKey(r.phone || ""))?.size || 0) > 1 && <span className="exact-duplicate-badge">Duplicate contact</span>}
+        {(rule === "Possible duplicate contact and name" || (contactRecords.get(contactKey(r.phone || ""))?.size || 0) > 1) && <span className="exact-duplicate-badge">Exact phone match</span>}
       </td>
-      {dataset === "beneficiaries" && <td>{r.dateOfBirth || "-"}{rule === "Marital status below 18" && r.beneficiaryAge !== null && r.beneficiaryAge !== undefined ? ` (${r.beneficiaryAge})` : ""}</td>}
-      {rule === "Beneficiary below 18 with legal counselling" && <><td>{r.dateOfBirth || "-"}</td><td>{r.beneficiaryAge ?? "-"}</td><td>{r.serviceDate || "-"}</td><td>{r.serviceTypeProvided || "-"}</td><td>{r.requestedServiceTypes || "-"}</td></>}
+      {dataset === "beneficiaries" && <td>{displayReviewDate(r.dateOfBirth)}{rule === "Marital status below 18" && r.beneficiaryAge !== null && r.beneficiaryAge !== undefined ? ` (${r.beneficiaryAge})` : ""}</td>}
+      {rule === BIRTH_DATE_MATCH_RULE && <><td>{displayReviewDate(r.identificationDate)}</td><td>{displayReviewDate(r.createdOn)}</td></>}
+      {rule === "Beneficiary below 15 with legal counselling" && <><td>{displayReviewDate(r.dateOfBirth)}</td><td>{r.beneficiaryAge ?? "-"}</td><td>{displayReviewDate(r.serviceDate)}</td><td>{r.serviceTypeProvided || "-"}</td><td>{r.requestedServiceTypes || "-"}</td></>}
       {dataset === "legalhotlines" ? (
-        <><td>{r.contactDate}</td><td>{r.callerName}</td><td>{r.beneficiaryDetained}</td><td>{r.helplineReferral}</td><td>{r.priority || "-"}</td>{hotlineSourceColumns.map((column) => <td key={column}>{r.sourceFields?.[column] || "-"}</td>)}</>
+        <><td>{displayReviewDate(r.contactDate)}</td><td>{r.callerName}</td><td>{r.beneficiaryDetained}</td><td>{r.helplineReferral}</td><td>{r.priority || "-"}</td>{hotlineSourceColumns.map((column) => <td key={column}>{formatDisplayDate(r.sourceFields?.[column] || "") || r.sourceFields?.[column] || "-"}</td>)}</>
       ) : dataset === "awareness" ? (
         <><td><AwarenessIdButton awarenessId={r.awarenessId || r.recordId}/></td><td>{r.sessionTopic || "-"}</td></>
       ) : (
-        <>{(dataset !== "legalservices" || (rule !== "Duplicate service" && rule !== "Duplicate service without Assessment ID")) && <td>{r.caseId || "-"}</td>}{(rule === "Possible duplicate name" || rule === "Possible duplicate contact and name") && <><td>{r.identificationDate || "-"}</td><td>{r.createdOn || "-"}</td><td>{r.feeId || "-"}</td><td>{r.amountSpentIqd || "-"}</td><td>{r.legalServiceNeeded || "-"}</td></>}<td>{r.assessmentId || "-"}</td>{dataset === "assessments" && <td>{r.assessmentDate || "-"}</td>}{rule === "Open counselling-only assessment" && <><td>{r.assessmentStatus || "-"}</td><td>{r.legalServiceNeeded || "-"}</td></>}{rule === "Detention/immigration inconsistency" && <><td>{r.beneficiaryDetained || "-"}</td><td>{r.immigrationRelatedCharge || "-"}</td></>}{rule === "Detained beneficiary below 10 years" && <><td>{r.beneficiaryDetained || "-"}</td><td>{r.dateOfBirth || "-"}</td><td>{r.beneficiaryAge ?? "-"}</td></>}{rule === "Selected month with previous assessment" && <td>{r.createdOn || "-"}</td>}{rule === "Representation while not detained" && <td>{r.typeOfDocument || "-"}</td>}{rule === "Type of document in Assessments vs Services" && <><td>{r.comparisonFinding || "-"}</td><td>{r.assessmentDocuments || "-"}</td><td>{r.serviceDocuments || "-"}</td></>}{rule === "Type of Legal Service in Assessment vs Services" && <><td>{r.requestedServiceTypes || "-"}</td><td>{r.providedServiceTypes || "-"}</td></>}{(rule === "Duplicate service" || rule === "Duplicate service without Assessment ID") && <><td>{r.caseId || "-"}</td><td>{r.serviceTypeProvided || "-"}</td><td>{r.typeOfDocument || "-"}</td><td>{r.courtVerdictDetail || "-"}</td><td>{r.otherDocumentDetail || "-"}</td><td>{r.legalConcernSpecified || "-"}</td><td>{r.legalConcern || "-"}</td></>}<td>{r.serviceId || "-"}</td></>
+        <>{(dataset !== "legalservices" || (rule !== "Duplicate service" && rule !== "Duplicate service without Assessment ID")) && <td>{r.caseId || "-"}</td>}{(rule === "Possible duplicate name" || rule === "Possible duplicate contact and name") && <><td>{displayReviewDate(r.identificationDate)}</td><td>{displayReviewDate(r.createdOn)}</td><td>{r.feeId || "-"}</td><td>{r.amountSpentIqd || "-"}</td><td>{r.legalServiceNeeded || "-"}</td></>}<td>{r.assessmentId || "-"}</td>{dataset === "assessments" && <td>{displayReviewDate(r.assessmentDate)}</td>}{rule === "Open counselling-only assessment" && <><td>{r.assessmentStatus || "-"}</td><td>{r.legalServiceNeeded || "-"}</td></>}{rule === "Detention/immigration inconsistency" && <><td>{r.beneficiaryDetained || "-"}</td><td>{r.immigrationRelatedCharge || "-"}</td></>}{rule === "Detained beneficiary below 10 years" && <><td>{r.beneficiaryDetained || "-"}</td><td>{displayReviewDate(r.dateOfBirth)}</td><td>{r.beneficiaryAge ?? "-"}</td></>}{rule === "Selected month with previous assessment" && <td>{displayReviewDate(r.createdOn)}</td>}{rule === "Representation while not detained" && <td>{r.typeOfDocument || "-"}</td>}{rule === "Type of document in Assessments vs Services" && <><td>{r.comparisonFinding || "-"}</td><td>{r.assessmentDocuments || "-"}</td><td>{r.serviceDocuments || "-"}</td></>}{rule === "Type of Legal Service in Assessment vs Services" && <><td>{r.requestedServiceTypes || "-"}</td><td>{r.providedServiceTypes || "-"}</td></>}{(rule === "Duplicate service" || rule === "Duplicate service without Assessment ID") && <><td>{r.caseId || "-"}</td><td>{r.serviceTypeProvided || "-"}</td><td>{r.typeOfDocument || "-"}</td><td>{r.courtVerdictDetail || "-"}</td><td>{r.otherDocumentDetail || "-"}</td><td>{r.legalConcernSpecified || "-"}</td><td>{r.legalConcern || "-"}</td></>}<td>{r.serviceId || "-"}</td></>
       )}
       {rule === "Open assessment with all services closed" && <><td>{r.assessmentStatus || "-"}</td><td>{r.requestForClosedStatus || "-"}</td><td>{r.linkedServiceCount ?? 0}</td><td>{r.linkedServiceStatuses || "-"}</td></>}
       <td>
@@ -538,14 +553,14 @@ export function ReviewPageBody({
         if (controller.signal.aborted) return;
         setSummary(result);
         if (!initialized) {
-          const beneficiaryDefaults = ["Possible duplicate name", "Possible duplicate contact and name", "Invalid contact number", "Case without assessment", "Invalid age"];
+          const beneficiaryDefaults = ["Possible duplicate name", "Possible duplicate contact and name", "Invalid contact number", "Case without assessment", "Invalid age", BIRTH_DATE_MATCH_RULE];
           const assessmentDeferredDefaults = new Set(["Representation while not detained", "Detention/immigration inconsistency", "Detained beneficiary below 10 years"]);
           const awarenessDeferredDefaults = new Set(["Possible duplicate participant name"]);
           const defaults = dataset === "legalhotlines"
             ? ["Duplicate detained-person name and caller match", "High priority without lawyer referral"]
             : dataset === "beneficiaries"
               ? beneficiaryDefaults.filter((rule) => (result.ruleCounts[rule] || 0) > 0)
-              : Object.entries(result.ruleCounts).filter(([rule, count]) => count > 0 && (dataset !== "assessments" || !assessmentDeferredDefaults.has(rule)) && (dataset !== "awareness" || !awarenessDeferredDefaults.has(rule))).map(([rule]) => rule);
+              : closureReviewChoices(result.ruleCounts, result.closureRuleCounts).filter(([rule, count]) => count > 0 && (dataset !== "assessments" || !assessmentDeferredDefaults.has(rule)) && (dataset !== "awareness" || !awarenessDeferredDefaults.has(rule))).map(([rule]) => rule);
           setSelectedRules(defaults);
           setDefaultRules(defaults);
           setInitialized(true);
@@ -561,8 +576,8 @@ export function ReviewPageBody({
   }, [dataset, debouncedSearch, filters, fieldFilters, comparisonMonth, appliedNameCompareChars, allowNameVariations, findingRevisions]);
   const reviewProjects=filters.project?[filters.project]:fieldFilters.project?.length?checkedFilterValues(fieldFilters.project,summary?.filterOptions.project||[]):summary?.filterOptions.project||[];
   const amalProjectOnly = dataset === "assessments" && reviewProjects.length>0 && reviewProjects.every(project=>/\bamal\b/i.test(project)),
-    rules = Object.entries(summary?.ruleCounts || {}).map(([rule, count]) => [rule, count] as const).filter(([rule]) => !amalProjectOnly || !AMAL_HIDDEN_ASSESSMENT_RULES.has(rule)),
-    baseOrderedRules = dataset === "assessments" ? [...rules.filter(([rule]) => !ASSESSMENT_REVIEW_TAIL_RULES.has(rule)), ...rules.filter(([rule]) => ASSESSMENT_REVIEW_TAIL_RULES.has(rule))] : dataset === "legalservices" ? [...LEGAL_SERVICES_REVIEW_FIRST_RULES.map((rule) => rules.find(([name]) => name === rule)).filter((item): item is typeof rules[number] => Boolean(item)), ...rules.filter(([rule]) => !LEGAL_SERVICES_REVIEW_FIRST_RULES.includes(rule))] : rules,
+    rules = closureReviewChoices(summary?.ruleCounts || {}, summary?.closureRuleCounts).map(([rule, count]) => [rule, count] as const).filter(([rule]) => !amalProjectOnly || !AMAL_HIDDEN_ASSESSMENT_RULES.has(rule)),
+    baseOrderedRules = dataset === "assessments" ? [...rules.filter(([rule]) => !ASSESSMENT_REVIEW_TAIL_RULES.has(reviewBaseRule(rule))), ...rules.filter(([rule]) => ASSESSMENT_REVIEW_TAIL_RULES.has(reviewBaseRule(rule)))] : dataset === "legalservices" ? [...LEGAL_SERVICES_REVIEW_FIRST_RULES.map((rule) => rules.find(([name]) => name === rule)).filter((item): item is typeof rules[number] => Boolean(item)), ...rules.filter(([rule]) => !LEGAL_SERVICES_REVIEW_FIRST_RULES.includes(rule))] : rules,
     orderedRules = [...baseOrderedRules.filter(([rule]) => defaultRules.includes(rule)), ...baseOrderedRules.filter(([rule]) => !defaultRules.includes(rule))],
     activeFilters = Object.values(filters).filter(Boolean).length+Object.values(fieldFilters).reduce((sum,values)=>sum+values.length,0),
     visibleExcludedFindings = excludedDuplicates.filter((entry) => {
@@ -762,12 +777,12 @@ export function ReviewPageBody({
         </div>
       ) : (
         <div className="finding-tables">
-          {orderedRules.map(([rule]) => rule).filter((rule) => selectedRules.includes(rule)).flatMap((rule) => (dataset === "assessments" && rule === "Open assessment with all services closed" ? [true, false] : [undefined]).map((closureRequestGroup) => (
+          {orderedRules.map(([rule]) => rule).filter((rule) => selectedRules.includes(rule)).flatMap((rule) => (rule.startsWith(`${CLOSURE_RULE} (`) ? [rule === `${CLOSURE_RULE} (Closure requested by lawyer)`] : [undefined]).map((closureRequestGroup) => (
             <FindingTable
               key={`${rule}-${closureRequestGroup}`}
               closureRequestGroup={closureRequestGroup}
               dataset={dataset}
-              rule={rule}
+              rule={reviewBaseRule(rule)}
               search={debouncedSearch}
               nameCompareChars={appliedNameCompareChars}
               nameCompareCharsInput={nameCompareChars}
@@ -846,7 +861,7 @@ export function ReviewPageBody({
           <section className="duplicate-exclusion-panel exclusion-import-panel">
             <header className="exclusion-import-header"><div><span className="eyebrow">BULK EXCLUSIONS</span><h2>Import IDs for selected findings</h2></div><button className="exclusion-modal-close" aria-label="Close import exclusions" title="Close" onClick={() => setExclusionImportOpen(false)}><X /></button></header>
             <p>Choose the finding tables to exclude from, then upload CSV or Excel. The app automatically uses {dataset === "beneficiaries" ? "Case ID or Beneficiary ID" : dataset === "assessments" ? "Assessment ID" : dataset === "legalservices" ? "Service ID" : dataset === "legalhotlines" ? "Record identifier from a Hotline Review export" : "Awareness ID"} from the file.</p>
-            <div className="exclusion-import-rules"><span>Exclude from these tables</span>{orderedRules.map(([rule]) => <label key={rule}><input type="checkbox" checked={exclusionImportRules.includes(rule)} onChange={() => setExclusionImportRules((current) => current.includes(rule) ? current.filter((item) => item !== rule) : [...current, rule])} /><span>{rule}</span></label>)}</div>
+            <div className="exclusion-import-rules"><span>Exclude from these tables</span>{baseOrderedRules.map(([rule]) => <label key={rule}><input type="checkbox" checked={exclusionImportRules.includes(rule)} onChange={() => setExclusionImportRules((current) => current.includes(rule) ? current.filter((item) => item !== rule) : [...current, rule])} /><span>{rule}</span></label>)}</div>
             <label className="exclusion-file-picker" htmlFor="exclusion-import-file"><span>Choose file</span><small>{exclusionFile?.name || "CSV, XLSX, or XLS"}</small></label>
             <input id="exclusion-import-file" className="exclusion-file-input" type="file" accept=".csv,.xlsx,.xls" onChange={(event) => { setExclusionFile(event.target.files?.[0] || null); setExclusionImportResult(""); setExclusionImportError(""); }} />
             {exclusionImportResult && <p className="exclusion-import-success" role="status"><CheckCircle2 />{exclusionImportResult}</p>}

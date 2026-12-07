@@ -9,8 +9,8 @@
 .kobo-note-review>.kobo-import-notes-actions{flex-wrap:wrap;margin-bottom:0}
 .kobo-note-review>.kobo-import-notes-actions>label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .kobo-note-review .kobo-note-mark{margin-top:8px;font-size:12px;min-height:32px}
-.kobo-mapping-review>.kobo-note-review{margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:12px}
-.kobo-mapping-review>.kobo-note-review .kobo-import-notes-list{max-height:320px}
+.kobo-mapping-content>.kobo-note-review{margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:12px}
+.kobo-mapping-content>.kobo-note-review .kobo-import-notes-list{max-height:320px}
 .kobo-import-notes-list strong{font-size:12px;line-height:1.5;font-weight:650;color:var(--ink)}
 .kobo-import-notes-list p{font-size:12px;line-height:1.7;color:var(--muted);margin:4px 0 0}
 .kobo-import-note-rows{display:inline-block;margin-top:8px;font-size:10px;font-weight:600;color:var(--muted)}

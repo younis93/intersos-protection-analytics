@@ -3,6 +3,7 @@ import {legalFetch as fetch, setLegalRevision} from "./legalQueryCache";
 import {defaultIndicatorReport,indicatorReportGeneration,retainDefaultIndicatorReport} from './indicatorReportCache';
 import {legalExportMonth,legalProjectFilename} from './legalProjectBackup';
 import type {OverviewFilters, LegalOverviewResult} from "./types";
+import type {ActivityInfoWorkbook} from "./activityInfo";
 
 const overviewBody=(selection:OverviewFilters)=>JSON.stringify({...selection,filters:Object.fromEntries(Object.entries(selection.filters).filter(([,values])=>values.length))});
 export const getLegalOverview = (filters:OverviewFilters, signal?:AbortSignal) =>
@@ -100,7 +101,7 @@ export const getStudio = (
     signal,
   }).then(parse<StudioResult>);
 export const getLegalStudio = (dataset:string,rowDimension:string,columnDimension:string,filters:Filters,measure:string,signal?:AbortSignal,secondColumnDimension="") => fetch(`${API}/legal/studio`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({dataset,rowDimension,columnDimension,secondColumnDimension,filters,measure}),signal}).then(parse<StudioResult>);
-export const getLegalAnalyticsDashboard = (query:{dataset:string;filters:Filters;search:string;page:number;pageSize:number;sortColumn:string;sortDirection:"asc"|"desc";columnFilters?:import('./columnFilters').ColumnFilter[]},signal?:AbortSignal) => fetch(`${API}/legal/analytics-dashboard`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(query),signal}).then(parse<LegalAnalyticsDashboard>);
+export const getLegalAnalyticsDashboard = ({columnFilters=[],...query}:{dataset:string;filters:Filters;search:string;page:number;pageSize:number;sortColumn:string;sortDirection:"asc"|"desc";columnFilters?:import('./columnFilters').ColumnFilter[]},signal?:AbortSignal) => fetch(`${API}/legal/analytics-dashboard`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...query,...(columnFilters.length?{columnFilters}:{})}),signal}).then(parse<LegalAnalyticsDashboard>);
 export interface ExplorerQuery {
   sheetId: string;
   search: string;
@@ -151,8 +152,31 @@ export const downloadExcelUrl = async (url:string, fallbackFilename="export.xlsx
   const disposition=response.headers.get("Content-Disposition")||"",match=disposition.match(/filename="?([^";]+)"?/i),blobUrl=URL.createObjectURL(await response.blob()),link=document.createElement("a");
   const filename=(match?.[1]||fallbackFilename).trim();link.href=blobUrl;link.download=/\.xlsx$/i.test(filename)?filename:`${filename}.xlsx`;document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(blobUrl),1500);
 };
-export const checkForUpdates = () =>
-  fetch(`${API}/update/check`, { cache: "no-store" }).then(parse<UpdateCheck>);
+export const checkForUpdates = async () => {
+  const signal = AbortSignal.timeout(20_000);
+  try {
+    const response = await fetch(`${API}/update/check`, { cache: "no-store", signal });
+    const info = await parse<UpdateCheck>(response);
+    if (!info || typeof info.enabled !== "boolean" || typeof info.available !== "boolean"
+      || typeof info.currentVersion !== "string" || (info.available && !info.latestVersion)) {
+      throw new Error("Invalid update check response");
+    }
+    // Older backends include raw exception text in this field.
+    if (!info.checkFailed && info.message?.startsWith("Unable to check for updates")) {
+      return {
+        ...info,
+        available: false,
+        checkFailed: true,
+        message: "The app couldn’t reach GitHub. Check your internet connection and try again.",
+      };
+    }
+    return info;
+  } catch {
+    throw new Error(signal.aborted
+      ? "The update check timed out. Check your internet connection and try again."
+      : "The app couldn’t get update information. Try again in a moment.");
+  }
+};
 export const getUpdateStatus = () =>
   fetch(`${API}/update/status`, { cache: "no-store" }).then(
     parse<UpdateStatus>,
@@ -176,6 +200,14 @@ export const getLegalIndicators = (projects:string[],projectLocations:string[],y
     return next;
   });
 };
+const ACTIVITY_INFO_WORKBOOK_PATH = '/legal/indicators/activity-info/workbook';
+export const getActivityInfoWorkbook = (signal?:AbortSignal) =>
+  fetch(`${API}${ACTIVITY_INFO_WORKBOOK_PATH}`, {signal, cache:'no-store'}).then(parse<ActivityInfoWorkbook|null>);
+export function uploadActivityInfoWorkbook(file:File) {
+  const body = new FormData();
+  body.append('file',file);
+  return fetch(`${API}${ACTIVITY_INFO_WORKBOOK_PATH}`, {method:'POST',body}).then(parse<ActivityInfoWorkbook>);
+}
 export const exportIndicatorSourceRecords = async (revision:string,records:import('./types').IndicatorSourceRecord[]) => {
   const response=await fetch(`${API}/legal/indicators/records-export`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,records})});
   if(!response.ok){const issue=await response.json().catch(()=>({detail:response.statusText}));throw new Error(typeof issue.detail==="string"?issue.detail:"Unable to export source records. Refresh Indicator Reporting and try again.")}
@@ -200,12 +232,12 @@ export const exportLegalNarrative = async (projects:string[],projectLocations:st
   if(!response.ok)throw new Error(await response.text()||"Unable to export narrative report");
   const url=URL.createObjectURL(await response.blob()),link=document.createElement("a");link.href=url;link.download="indicator-narrative-report.xlsx";link.click();URL.revokeObjectURL(url);
 };
-const indicatorReconciliationBody=(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[]=[])=>({projects,projectLocations,years:[],quarters,months,communityTypes});
+const indicatorReconciliationBody=(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[],aggregateMonths:boolean)=>({projects,projectLocations,years:[],quarters,months,communityTypes,differencesOnly:true,aggregateMonths});
 export const getIndicatorReconciliationMetadata=(signal?:AbortSignal)=>fetch(`${API}/legal/indicators/reconciliation/metadata`,{cache:"no-store",signal}).then(parse<IndicatorReconciliationMetadata>);
 export const uploadIndicatorMasterWorkbook=(file:File)=>{const body=new FormData();body.append("file",file);return fetch(`${API}/legal/indicators/reconciliation/import`,{method:"POST",body}).then(parse<IndicatorReconciliationMetadata>)};
 export const selectIndicatorMasterSheet=(sheet:string)=>fetch(`${API}/legal/indicators/reconciliation/sheet?sheet=${encodeURIComponent(sheet)}`,{method:"POST"}).then(parse<IndicatorReconciliationMetadata>);
-export const reconcileLegalIndicators=(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[]=[],signal?:AbortSignal)=>fetch(`${API}/legal/indicators/reconciliation`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(indicatorReconciliationBody(projects,projectLocations,quarters,months,communityTypes)),signal}).then(parse<IndicatorReconciliation>);
-export const exportIndicatorReconciliation=async(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[]=[])=>{const response=await fetch(`${API}/legal/indicators/reconciliation/export`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(indicatorReconciliationBody(projects,projectLocations,quarters,months,communityTypes))});if(!response.ok){const issue=await response.json().catch(()=>({detail:response.statusText}));throw new Error(issue.detail||"Unable to export the reporting check")};const url=URL.createObjectURL(await response.blob()),link=document.createElement("a");link.href=url;link.download="indicator-reporting-check.xlsx";link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1500)};
+export const reconcileLegalIndicators=(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[]=[],signal?:AbortSignal,aggregateMonths=false)=>fetch(`${API}/legal/indicators/reconciliation`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(indicatorReconciliationBody(projects,projectLocations,quarters,months,communityTypes,aggregateMonths)),signal}).then(parse<IndicatorReconciliation>);
+export const exportIndicatorReconciliation=async(projects:string[],projectLocations:string[],quarters:string[],months:string[],communityTypes:string[]=[],aggregateMonths=false)=>{const response=await fetch(`${API}/legal/indicators/reconciliation/export`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(indicatorReconciliationBody(projects,projectLocations,quarters,months,communityTypes,aggregateMonths))});if(!response.ok){const issue=await response.json().catch(()=>({detail:response.statusText}));throw new Error(issue.detail||"Unable to export the reporting check")};const url=URL.createObjectURL(await response.blob()),link=document.createElement("a");link.href=url;link.download="indicator-reporting-check.xlsx";link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1500)};
 const uploadLegalSource = async (
   files: File[],
   onProgress?: (status: {
@@ -422,13 +454,13 @@ export const exportTableWorkbookSheets = async (filename:string,sheets:{title:st
 export const getLegalCase = (
   query: string,
   filters: Record<string, string[]> = {},
-  options: {viewMode?: "cards" | "table";page?: number;pageSize?: number;sortColumn?: string;sortDirection?: "asc" | "desc";columns?:string[];columnFilters?:import("./columnFilters").ColumnFilter[]} = {},
+  {columnFilters=[],...options}: {caseIds?: string[];viewMode?: "cards" | "table";page?: number;pageSize?: number;sortColumn?: string;sortDirection?: "asc" | "desc";columns?:string[];columnFilters?:import("./columnFilters").ColumnFilter[]} = {},
   signal?: AbortSignal,
 ) =>
   fetch(`${API}/legal/case`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, filters, ...options }),
+    body: JSON.stringify({ query, filters, ...options, ...(columnFilters.length?{columnFilters}:{}) }),
     signal,
   }).then(parse<{ query: string; cases: any[];rows:any[];columns:{key:string;label:string;dataset:string}[];availableColumns:{key:string;label:string;dataset:string}[];totalRows:number;totalCases:number;page:number;pageSize:number }>);
 export const getLegalCaseFilters = (signal?: AbortSignal,filters:Record<string,string[]>={},query="") =>

@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 
 
 class DesktopResume:
-    def __init__(self, controller):
+    def __init__(self, controller, log_directory=None):
         self.controller=controller
+        self.log_directory=log_directory
         self.native=None
         self.minimized=False
         self.timer=None
@@ -18,8 +19,8 @@ class DesktopResume:
     def log(self, event, **details):
         # Only lifecycle metadata belongs here. Never log JS messages or record values.
         try:
-            from desktop_launcher import app_data_dir
-            path=app_data_dir()/'window-lifecycle.log'
+            if self.log_directory is None:return
+            path=self.log_directory()/'window-lifecycle.log'
             if path.exists() and path.stat().st_size>512000:
                 path.replace(path.with_suffix('.previous.log'))
             with path.open('a',encoding='utf-8') as output:
@@ -59,13 +60,7 @@ class DesktopResume:
             def recover(native):
                 if self.closed or not self.minimized or str(native.WindowState)=='Minimized' or native.ClientSize.Width<=0 or native.ClientSize.Height<=0:return None
                 self.minimized=False
-                if self.controller.fullscreen:
-                    # WinForms restores maximized fullscreen windows to the work area.
-                    # Reapply monitor bounds without altering normal restore placement.
-                    from System.Windows.Forms import Screen
-                    bounds=Screen.FromHandle(native.Handle).Bounds
-                    self.controller._frame._user32.SetWindowPos(native.Handle.ToInt64(),None,bounds.X,bounds.Y,bounds.Width,bounds.Height,0x0014)
-                else:self.controller.refresh_work_area()
+                self.controller._frame.refresh_work_area()
                 native.PerformLayout()
                 view=native.webview
                 view.Visible=True

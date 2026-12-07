@@ -1,9 +1,12 @@
+import {drawHomeStormCloud, edgeImpactDuration, firstLightning, lightningInterval, lightningTravel, type LightningEdge} from './homeStormCloud';
+
 export type HomeWeatherMode = 'rain' | 'snow';
 
 type Particle = {x: number; y: number; depth: number; phase: number; gust: number};
 type Spray = {x: number; vx: number; vy: number; age: number};
 type Surface = {ledge: Float32Array; shape: Float32Array; spray: Spray[]; runoff: [number, number]};
 type Palette = {rain: string; ice: string; shade: string; water: string};
+type SnowShuffle = {x: number; y: number; strength: number};
 
 const lightPalette: Palette = {rain: '#28648e', ice: '#9dbed5', shade: '#426f94', water: '#347ca9'};
 const darkPalette: Palette = {rain: '#a6daf9', ice: '#d5edff', shade: '#507b9b', water: '#91c9ed'};
@@ -13,7 +16,7 @@ const gustRadius = 105;
 const random = Math.random;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
+export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode, playThunder?: () => void) {
   const sky = home.querySelector<HTMLCanvasElement>('.home-weather-sky');
   const skyContext = sky?.getContext('2d');
   if (!sky || !skyContext) return;
@@ -23,9 +26,21 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const surfaces = new WeakMap<HTMLCanvasElement, Surface>();
   const particles: Particle[] = [];
+  const snowShuffles: SnowShuffle[] = [];
   const mouse = {x: 0, y: 0, vx: 0, speed: 0, time: 0};
   let frame = 0;
   let lastFrame = 0;
+  let stormTime = 0;
+  let nextLightning = firstLightning;
+  let lastLanding: LightningEdge | 'card' | undefined;
+  let lightning: {started: number; x: number; y: number; card?: HTMLElement; edge?: LightningEdge; landed: boolean} | undefined;
+  let cardGlow: HTMLSpanElement | undefined;
+
+  function clearStormImpact() {
+    lightning = undefined;
+    cardGlow?.remove();
+    cardGlow = undefined;
+  }
 
   function aim(event: PointerEvent) {
     if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
@@ -218,7 +233,8 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
       const life = rain ? 0.35 : 0.62;
       if (drop.age >= life) return false;
       const x = drop.x * width + drop.vx * drop.age;
-      const y = rain ? 3 - drop.vy * drop.age + 285 * drop.age ** 2 : 3 + drop.vy * drop.age;
+      const gravity = rain ? 285 : drop.vy < 0 ? 195 : 0;
+      const y = 3 + (rain ? -drop.vy : drop.vy) * drop.age + gravity * drop.age ** 2;
       const above = y < 0;
       const layer = above ? skyLayer.ctx : ctx;
       const drawX = above ? left + x : x;
@@ -235,6 +251,25 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
     });
   }
 
+  function shuffleLedge(surface: Surface, left: number, top: number, width: number, shuffles: SnowShuffle[]) {
+    for (const {x, y, strength} of shuffles) {
+      if (Math.abs(y - top) > 26 || x < left - 12 || x > left + width + 12) continue;
+      const center = clamp((x - left) / width, 0, 1) * (ledgeBins - 1);
+      const radius = Math.max(1, (9 + strength * 15) * (ledgeBins - 1) / width);
+      for (let bin = Math.max(0, Math.floor(center - radius)); bin <= Math.min(ledgeBins - 1, center + radius); bin++) {
+        const force = strength * Math.max(0, 1 - Math.abs(bin - center) / radius);
+        if (force < .08 || surface.ledge[bin] < .07) continue;
+        surface.ledge[bin] *= 1 - .72 * force;
+        if (surface.spray.length >= 28) continue;
+        const direction = bin < center ? -1 : 1;
+        surface.spray.push({x: bin / (ledgeBins - 1), vx: direction * (20 + random() * 55),
+          vy: -(35 + random() * 68) * (.6 + force), age: 0});
+      }
+    }
+  }
+
+  const isDarkSky = () => home.classList.contains('is-vice-city') || /^(glass-dark|forest)$/.test(document.documentElement.dataset.theme || '');
+
   function tick(now: number) {
     const step = lastFrame ? Math.min((now - lastFrame) / 1000, 0.04) : 1 / 60;
     lastFrame = now;
@@ -243,7 +278,7 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
       frame = requestAnimationFrame(tick);
       return;
     }
-    const dark = /^(glass-dark|forest|vice-city)$/.test(document.documentElement.dataset.theme || '');
+    const dark = isDarkSky();
     const palette = dark ? darkPalette : lightPalette;
     const activeSurfaces = Array.from(home.querySelectorAll<HTMLCanvasElement>('.home-weather-surface')).flatMap(canvas => {
       const parent = canvas.parentElement!;
@@ -270,12 +305,71 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
     if (particles.length > count) particles.length = count;
     while (particles.length < count) particles.push(resetParticle({x: 0, y: 0, depth: 0, phase: 0, gust: 0}, width, height, true));
     const gust = Math.max(0, 1 - (now - mouse.time) / 220);
+    const shuffles = snowShuffles.splice(0);
     prepare(skyLayer.canvas, skyLayer.ctx, width, height);
+    if (rain) {
+      stormTime += step;
+      if (stormTime >= nextLightning) {
+        const cards = activeSurfaces.filter(({canvas, rect}) =>
+          canvas.parentElement?.classList.contains('workspace-card') &&
+          rect.top >= height * 0.4 && rect.top < height - 12 && rect.right > 16 && rect.left < width - 16);
+        const landings: (LightningEdge | 'card')[] = ['left', 'right', 'bottom'];
+        if (cards.length) landings.push('card');
+        const available = landings.filter(landing => landing !== lastLanding);
+        const landing = available[Math.floor(random() * available.length)];
+        lastLanding = landing;
+        const target = landing === 'card' ? cards[Math.floor(random() * cards.length)] : undefined;
+        const edge = landing === 'card' ? undefined : landing;
+        const position = 0.26 + random() * 0.48;
+        lightning = {
+          started: stormTime,
+          x: target ? clamp(target.rect.left + target.rect.width * position, 12, width - 12)
+            : edge === 'left' ? 0 : edge === 'right' ? width : width * position,
+          y: target?.rect.top ?? (edge === 'bottom' ? height : height * (0.46 + position * 0.44)),
+          card: target?.canvas.parentElement ?? undefined,
+          edge,
+          landed: false,
+        };
+        nextLightning += lightningInterval;
+      }
+      if (lightning) {
+        const age = stormTime - lightning.started;
+        if (!lightning.landed && age >= lightningTravel) {
+          lightning.landed = true;
+          playThunder?.();
+          if (lightning.card?.isConnected) {
+            cardGlow?.remove();
+            const glow = document.createElement('span');
+            const bounds = lightning.card.getBoundingClientRect();
+            glow.className = 'home-weather-card-impact';
+            glow.setAttribute('aria-hidden', 'true');
+            glow.style.setProperty('--impact-x', `${clamp((lightning.x - bounds.left) / bounds.width, 0, 1) * 100}%`);
+            glow.addEventListener('animationend', () => {
+              glow.remove();
+              if (cardGlow === glow) cardGlow = undefined;
+            }, {once: true});
+            lightning.card.append(glow);
+            cardGlow = glow;
+          }
+        }
+        if (age >= edgeImpactDuration) lightning = undefined;
+      }
+      drawHomeStormCloud(skyLayer.ctx, width, height, stormTime, dark, lightning && {
+        age: stormTime - lightning.started,
+        end: lightning,
+        edge: lightning.edge,
+      });
+    }
     for (const particle of particles) {
       const previousY = particle.y;
       const distance = Math.hypot(particle.x - mouse.x, particle.y - mouse.y);
       const push = mouse.vx * 0.75 + mouse.speed * 0.42 * Math.sign(particle.x - mouse.x);
       particle.gust += gust * push * Math.max(0, 1 - distance / gustRadius) * step * 7;
+      for (const {x, y, strength} of shuffles) {
+        const dx = particle.x - x;
+        const influence = Math.max(0, 1 - Math.hypot(dx, particle.y - y) / gustRadius);
+        particle.gust += Math.sign(dx) * influence * strength * 135;
+      }
       particle.gust *= Math.exp(-step * 5);
       const wind = rain ? 78 : 9 + Math.sin(now / 1950) * 12 + Math.sin(now / 840 + particle.phase) * 26;
       particle.x += (wind + particle.gust) * step;
@@ -308,26 +402,48 @@ export function mountHomeWeather(home: HTMLElement, mode: HomeWeatherMode) {
           surface.spray.push({x, vx: gust * mouse.vx * 0.25 + random() * 18 - 9, vy: 20 + random() * 32, age: 0});
         }
       }
+      if (shuffles.length) shuffleLedge(surface, rect.left, top, rect.width, shuffles);
       drawLedge(ctx, surface, rect.width, rect.height, step, palette, logoBorder);
       drawSpray(ctx, surface, rect.width, rect.left, top, step, palette);
     }
     frame = requestAnimationFrame(tick);
   }
 
+  function drawStaticCloud() {
+    if (!rain || !reducedMotion.matches || document.hidden) return;
+    const {width, height} = skyLayer.canvas.getBoundingClientRect();
+    if (width <= 0 || height <= 0) return;
+    prepare(skyLayer.canvas, skyLayer.ctx, width, height);
+    drawHomeStormCloud(skyLayer.ctx, width, height, 0, isDarkSky());
+  }
+
   function updateAnimation() {
     cancelAnimationFrame(frame);
     lastFrame = 0;
-    if (!document.hidden && !reducedMotion.matches) frame = requestAnimationFrame(tick);
+    snowShuffles.length = 0;
+    if (reducedMotion.matches || document.hidden) clearStormImpact();
+    if (reducedMotion.matches) drawStaticCloud();
+    else if (!document.hidden) frame = requestAnimationFrame(tick);
   }
 
   home.addEventListener('pointermove', aim, {passive: true});
   document.addEventListener('visibilitychange', updateAnimation);
   reducedMotion.addEventListener('change', updateAnimation);
+  if (rain) window.addEventListener('resize', drawStaticCloud);
   updateAnimation();
-  return () => {
-    cancelAnimationFrame(frame);
-    home.removeEventListener('pointermove', aim);
-    document.removeEventListener('visibilitychange', updateAnimation);
-    reducedMotion.removeEventListener('change', updateAnimation);
+  return {
+    shuffleSnow(x: number, y: number, strength: number) {
+      if (!rain && !document.hidden && !reducedMotion.matches && snowShuffles.length < 6) {
+        snowShuffles.push({x, y, strength});
+      }
+    },
+    dispose() {
+      cancelAnimationFrame(frame);
+      clearStormImpact();
+      home.removeEventListener('pointermove', aim);
+      document.removeEventListener('visibilitychange', updateAnimation);
+      reducedMotion.removeEventListener('change', updateAnimation);
+      if (rain) window.removeEventListener('resize', drawStaticCloud);
+    },
   };
 }

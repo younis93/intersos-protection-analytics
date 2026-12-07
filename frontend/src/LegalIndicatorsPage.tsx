@@ -1,3 +1,5 @@
+import {IndicatorReportingCheck} from './LegalReportingToolCheck';
+import LegalActivityInfo from './LegalActivityInfo';
 import {TableResetButton} from './TableSelectionActions';
 import {localValueLoader,useColumnFilters} from './ColumnFilterControls';
 import {filterRecords,type FilterColumn} from './columnFilters';
@@ -6,7 +8,6 @@ import {AwarenessIdButton,DeportationIdButton} from './DeportationCaseModal';
 import {AnimatedActionIcon} from './AnimatedActionIcon';
 import {AnimatedSectionIcon} from './AnimatedNavigationIcon';
 import {SharedFilterDrawer} from './SharedFilterDrawer';
-import { Pager } from './TableControls';
 
 import type { jsPDF } from "jspdf";
 import {
@@ -14,16 +15,15 @@ AlertTriangle,
 ArrowRight,
 Backpack,
 ChartColumnIncreasing,
+ClipboardList,
 CheckCheck,
 CheckCircle2,
 ChevronDown,
 Copy,
 Download,
 FileText,
-FolderOpen,
 Maximize2,
 RefreshCw,
-Search,
 TableProperties,
 Tent,
 Users,
@@ -32,16 +32,11 @@ X
 import { memo,useEffect,useMemo,useRef,useState } from "react";
 import { createPortal } from "react-dom";
 import {
-exportIndicatorReconciliation,
 exportLegalIndicators,
 exportLegalNarrative,
 exportIndicatorSourceRecords,
-getIndicatorReconciliationMetadata,
 getLegalIndicators,
-getLegalIndicatorsMonthly,
-reconcileLegalIndicators,
-selectIndicatorMasterSheet,
-uploadIndicatorMasterWorkbook
+getLegalIndicatorsMonthly
 } from "./api";
 import { exportSvgChart } from './chartExportLoader';
 import { formatFilterMonth } from "./dateFormat";
@@ -58,11 +53,10 @@ import NotificationToast from './NotificationToast';
 import { CheckboxMultiSelect,ExcelDownloadButton } from './SelectionControls';
 import SingleMonthIndicatorChart from "./SingleMonthIndicatorChart";
 import { isSingleMonth } from "./timelineChart";
-import type { IndicatorReconciliation,IndicatorReconciliationMetadata,IndicatorReport,IndicatorReportGroup,IndicatorReportItem,IndicatorSection,IndicatorSourceRecord } from "./types";
+import type { IndicatorReport,IndicatorReportGroup,IndicatorReportItem,IndicatorSection,IndicatorSourceRecord } from "./types";
 import { useDebouncedValue } from "./useDebouncedValue";
 import {defaultIndicatorReport} from './indicatorReportCache';
 import { ValueTable } from "./ValueTable";
-import { VirtualRows } from "./VirtualRows";
 
 export function IndicatorValue({value,ids,records=[],onOpen}:{value:number;ids:string[];records?:IndicatorSourceRecord[];onOpen:(ids:string[],value:number,records:IndicatorSourceRecord[])=>void}){
   if(!value)return <span className="indicator-value-empty" aria-label="Zero"> </span>;
@@ -255,56 +249,8 @@ export function IndicatorAnalysis({report,monthlyReports,loading}:{report:Indica
   </section>;
 }
 
-export function IndicatorReportingCheck({projects,months,projectOptions,monthOptions,revision}:{projects:string[];months:string[];projectOptions:string[];monthOptions:string[];revision:number}){
-  const [metadata,setMetadata]=useState<IndicatorReconciliationMetadata|null>(null),[result,setResult]=useState<IndicatorReconciliation|null>(null),[busy,setBusy]=useState(false),[importBusy,setImportBusy]=useState(false),[exportBusy,setExportBusy]=useState(false),[error,setError]=useState(""),[query,setQuery]=useState(""),[mode,setMode]=useState<"issues"|"all">("issues"),[page,setPage]=useState(1);
-  const [checkProjects,setCheckProjects]=useState<string[]>(projects),[checkMonths,setCheckMonths]=useState<string[]>(months);
-  const [linkedOptions,setLinkedOptions]=useState<IndicatorReport["filterOptions"]|null>(null);
-  useEffect(()=>{const controller=new AbortController();getLegalIndicators(checkProjects,[],[],[],checkMonths,[],controller.signal).then(next=>{if(!controller.signal.aborted)setLinkedOptions(next.filterOptions)}).catch(reason=>{if(!controller.signal.aborted)setError(reason.message)});return()=>controller.abort()},[checkProjects,checkMonths,revision]);
-  const fileInput=useRef<HTMLInputElement|null>(null),pageSize=100;
-  const checkController=useRef<AbortController|null>(null),checkScope=useRef("");
-  checkScope.current=JSON.stringify([checkProjects,checkMonths,metadata?.loadedAt,metadata?.sheet,revision]);
-  useEffect(()=>()=>checkController.current?.abort(),[]);
-  useEffect(()=>{checkController.current?.abort();setBusy(false);setResult(null)},[checkProjects,checkMonths,metadata,revision]);
-  useEffect(()=>{getIndicatorReconciliationMetadata().then(setMetadata).catch((reason)=>setError(reason.message))},[]);
-  const availableMonths=useMemo(()=>{const values=linkedOptions?.months||monthOptions;return metadata?.months?.length?values.filter(month=>metadata.months.includes(month)):values},[metadata,monthOptions,linkedOptions]);
-  const changeProjects=(next:string[])=>{setCheckProjects(next);setResult(null)};
-  const changeMonths=(next:string[])=>{setCheckMonths(next);setResult(null)};
-  const run=async()=>{checkController.current?.abort();const controller=new AbortController();checkController.current=controller;const scope=checkScope.current;const current=()=>!controller.signal.aborted&&checkScope.current===scope;setBusy(true);setError("");try{const next=await reconcileLegalIndicators(checkProjects,[],[],checkMonths,[],controller.signal);if(current()){setResult(next);setPage(1)}}catch(reason:any){if(current())setError(reason?.message||"Unable to compare the reporting tools.")}finally{if(current())setBusy(false)}};
-  const acceptMetadata=(next:IndicatorReconciliationMetadata)=>{setMetadata(next);setResult(null);setError("")};
-  const importBrowserFile=async(file:File|null)=>{if(!file)return;setImportBusy(true);setError("");try{acceptMetadata(await uploadIndicatorMasterWorkbook(file))}catch(reason:any){setError(reason?.message||"Unable to read the master workbook.")}finally{setImportBusy(false)}};
-  const chooseWorkbook=async()=>{const desktopApi=(window as any).pywebview?.api;if(!desktopApi?.choose_indicator_master_workbook||!desktopApi?.process_indicator_master_workbook){fileInput.current?.click();return}setImportBusy(true);setError("");try{const path=await desktopApi.choose_indicator_master_workbook();if(path)acceptMetadata(await desktopApi.process_indicator_master_workbook(path))}catch(reason:any){setError(reason?.message||"Unable to read the master workbook.")}finally{setImportBusy(false)}};
-  const refreshWorkbook=async()=>{const desktopApi=(window as any).pywebview?.api;if(!desktopApi?.refresh_indicator_master_workbook){fileInput.current?.click();return}setImportBusy(true);setError("");try{acceptMetadata(await desktopApi.refresh_indicator_master_workbook())}catch(reason:any){setError(reason?.message||"Unable to refresh the master workbook.")}finally{setImportBusy(false)}};
-  const changeSheet=async(sheet:string)=>{setImportBusy(true);setError("");try{acceptMetadata(await selectIndicatorMasterSheet(sheet))}catch(reason:any){setError(reason?.message||"Unable to read the selected worksheet.")}finally{setImportBusy(false)}};
-  const exportResults=async()=>{setExportBusy(true);setError("");try{await exportIndicatorReconciliation(checkProjects,[],[],checkMonths,[])}catch(reason:any){setError(reason?.message||"Unable to export the reporting check.")}finally{setExportBusy(false)}};
-  const filtered=useMemo(()=>{const needle=query.trim().toLowerCase();return (result?.rows||[]).filter((row)=>(mode==="all"||row.status!=="matched")&&(!needle||[row.indicator,row.month,row.project,row.location,row.population,row.sex,row.ageGroup,row.status].some(value=>value.toLowerCase().includes(needle))))},[result,mode,query]);
-  const pageCount=Math.max(1,Math.ceil(filtered.length/pageSize)),visible=useMemo(()=>filtered.slice((page-1)*pageSize,page*pageSize),[filtered,page]);
-  useEffect(()=>setPage(1),[query,mode]);
-  const statusLabel=(status:string)=>({matched:"Matched",different:"Different","workbook-only":"Workbook only","platform-only":"Platform only","missing-workbook":"Missing workbook value"}[status]||status);
-  return <section className="indicator-reconciliation-page">
-    <div className="glass indicator-reconciliation-source">
-      <div><span className="eyebrow">MASTER WORKBOOK</span><h2>Reporting Tool comparison</h2><p>Compare cached values from the workbook's Reporting Tool sheet with the platform at month, project/location, population, sex and age level.</p></div>
-      <div className="indicator-reconciliation-file"><input ref={fileInput} hidden type="file" accept=".xlsx" onChange={(event)=>{void importBrowserFile(event.target.files?.[0]||null);event.currentTarget.value=""}}/><span>{metadata?.ready?"Current workbook":"No workbook selected"}</span><strong>{metadata?.filename||"Choose the master reporting workbook"}</strong>{metadata?.ready&&<><label><span>Worksheet</span><select value={metadata.sheet} disabled={importBusy} onChange={(event)=>{void changeSheet(event.target.value)}}>{metadata.availableSheets.map((sheet)=><option value={sheet} key={sheet}>{sheet}</option>)}</select></label><small>{metadata.sheet} · {metadata.months.length} month{metadata.months.length===1?"":"s"}</small></>}</div>
-      <div className="indicator-reconciliation-source-actions"><button className="soft" disabled={importBusy} onClick={chooseWorkbook}><FolderOpen/>{metadata?.ready?"Replace":"Choose workbook"}</button>{metadata?.remembered&&<button className="soft" disabled={importBusy} onClick={refreshWorkbook}><RefreshCw/>Refresh</button>}<button className="primary" disabled={!metadata?.ready||busy||importBusy} onClick={run}>{busy?<><span className="button-spinner"/>Comparing...</>:<><CheckCheck/>Run check</>}</button></div>
-      <div className="indicator-reconciliation-filters"><CheckboxMultiSelect label="Projects" values={linkedOptions?.projects||projectOptions} selected={checkProjects} onChange={changeProjects}/><CheckboxMultiSelect label="Months" values={availableMonths} selected={checkMonths} onChange={changeMonths}/><small>Leave a filter empty to compare all available values.</small></div>
-    </div>
-    {error&&<div className="error glass"><span>{error}</span></div>}
-    {(metadata?.warnings?.length||0)>0&&!result&&<details className="reconciliation-warnings"><summary>{metadata!.warnings.length} workbook warning{metadata!.warnings.length===1?"":"s"}</summary>{metadata!.warnings.map((warning)=><p key={warning}>{warning}</p>)}</details>}
-    {result&&<>
-      <div className="reconciliation-summary indicator-reconciliation-summary">
-        <div className="matched"><span>Matched</span><strong>{result.summary.matched.toLocaleString()}</strong></div><div className={result.summary.different?"unmatched":"matched"}><span>Different</span><strong>{result.summary.different.toLocaleString()}</strong></div><div className={result.summary.workbookOnly?"unmatched":"matched"}><span>Workbook only</span><strong>{result.summary.workbookOnly.toLocaleString()}</strong></div><div className={result.summary.platformOnly?"unmatched":"matched"}><span>Platform only</span><strong>{result.summary.platformOnly.toLocaleString()}</strong></div><div className={result.summary.missingWorkbook?"unmatched":"matched"}><span>Missing workbook</span><strong>{result.summary.missingWorkbook.toLocaleString()}</strong></div><div className={result.summary.warnings?"unmatched":"matched"}><span>Warnings</span><strong>{result.summary.warnings.toLocaleString()}</strong></div>
-      </div>
-      <div className="glass indicator-reconciliation-results">
-        <header><div><span className="eyebrow">COMPARISON RESULTS</span><h3>{filtered.length.toLocaleString()} displayed values</h3><p>{result.months.map(formatFilterMonth).join(", ")}</p></div><div className="indicator-reconciliation-result-actions"><div className="indicator-reconciliation-mode"><button className={mode==="issues"?"active":""} onClick={()=>setMode("issues")}>Differences only</button><button className={mode==="all"?"active":""} onClick={()=>setMode("all")}>All values</button></div><label><Search/><input value={query} onChange={(event)=>setQuery(event.target.value)} placeholder="Search results"/></label><ExcelDownloadButton busy={exportBusy} onClick={exportResults}/></div></header>
-        {result.warnings.length>0&&<details className="reconciliation-warnings"><summary>{result.warnings.length} mapping or workbook warning{result.warnings.length===1?"":"s"}</summary>{result.warnings.map((warning)=><p key={warning}>{warning}</p>)}</details>}
-        <div className="legal-table-wrap indicator-reconciliation-table"><ValueTable><thead><tr><th>Indicator</th><th>Month</th><th>Project / location</th><th>Population</th><th>Sex / age</th><th>Platform</th><th>Excel</th><th>Variance</th><th>Status</th></tr></thead>{visible.length?<VirtualRows items={visible} table columns={11} enabled={filtered.length>200} estimate={64} render={(row,index)=><tr key={`${row.indicatorId}-${row.month}-${row.project}-${row.location}-${row.population}-${row.sex}-${row.ageGroup}-${index}`}><td><strong>{row.indicator}</strong></td><td>{formatFilterMonth(row.month)}</td><td><strong>{formatProjectLabel(row.project)}</strong><small>{row.location}</small></td><td>{row.population.replaceAll("-"," ")}</td><td>{row.sex} · {row.ageGroup}</td><td>{row.platformValue===null?"Missing":row.platformValue.toLocaleString()}</td><td>{row.workbookValue===null?"Missing":row.workbookValue.toLocaleString()}</td><td>{row.variance===null?"-":row.variance.toLocaleString()}</td><td><span className={`indicator-reconciliation-status ${row.status}`}>{statusLabel(row.status)}</span></td></tr>}/>:<tbody><tr><td colSpan={11}><div className="reconciliation-empty"><CheckCircle2/><strong>No differences match the current search.</strong></div></td></tr></tbody>}</ValueTable></div>
-        <Pager variant="reconciliation" page={page} total={filtered.length} pageSize={pageSize} onChange={setPage}/>
-      </div>
-    </>}
-  </section>;
-}
-
 export function IndicatorReporting({revision,onOpenCase,caseReviewOpen=false}:{revision:number;onOpenCase?:(id:string)=>void;caseReviewOpen?:boolean}){
-  const [report,setReport]=useState<IndicatorReport|null>(defaultIndicatorReport),[projects,setProjects]=useState<string[]>([]),[locations,setLocations]=useState<string[]>([]),[quarters,setQuarters]=useState<string[]>([]),[months,setMonths]=useState<string[]>([]),[communityTypes,setCommunityTypes]=useState<string[]>([]),[loading,setLoading]=useState(()=>!defaultIndicatorReport()),[error,setError]=useState(""),[toast,setToast]=useState(""),[filterDrawer,setFilterDrawer]=useState(false),[fullView,setFullView]=useState<IndicatorReportItem|null>(null),[idDrill,setIdDrill]=useState<{ids:string[];count:number;title:string;records:IndicatorSourceRecord[];revision?:string}|null>(null),[view,setView]=useState<"report"|"analysis"|"check">("report"),[monthlyReports,setMonthlyReports]=useState<{month:string;report:IndicatorReport}[]>([]),[analysisLoading,setAnalysisLoading]=useState(false),[exporting,setExporting]=useState(false),[narrativeExporting,setNarrativeExporting]=useState(false);
+  const [report,setReport]=useState<IndicatorReport|null>(defaultIndicatorReport),[projects,setProjects]=useState<string[]>([]),[locations,setLocations]=useState<string[]>([]),[quarters,setQuarters]=useState<string[]>([]),[months,setMonths]=useState<string[]>([]),[communityTypes,setCommunityTypes]=useState<string[]>([]),[loading,setLoading]=useState(()=>!defaultIndicatorReport()),[error,setError]=useState(""),[toast,setToast]=useState(""),[filterDrawer,setFilterDrawer]=useState(false),[fullView,setFullView]=useState<IndicatorReportItem|null>(null),[idDrill,setIdDrill]=useState<{ids:string[];count:number;title:string;records:IndicatorSourceRecord[];revision?:string}|null>(null),[view,setView]=useState<"report"|"analysis"|"check"|"activity"|"activity-check">("report"),[monthlyReports,setMonthlyReports]=useState<{month:string;report:IndicatorReport}[]>([]),[analysisLoading,setAnalysisLoading]=useState(false),[exporting,setExporting]=useState(false),[narrativeExporting,setNarrativeExporting]=useState(false);
   const [selectedIndicators,setSelectedIndicators]=useState<string[]|null>(null);
   const indicatorOptions=useMemo(()=>report?indicatorVisibilityOptions(report):[],[report]);
   const indicatorValues=useMemo(()=>indicatorOptions.map(option=>option.value),[indicatorOptions]);
@@ -379,11 +325,11 @@ export function IndicatorReporting({revision,onOpenCase,caseReviewOpen=false}:{r
   },[report,reportMatchesFilters,fullView?.id]);
   const filterControls=<><CheckboxMultiSelect label="Projects" values={report?.filterOptions.projects||[]} selected={projects} onChange={setProjects}/><CheckboxMultiSelect label="Project locations" values={locationOptions} selected={locations} onChange={setLocations}/><CheckboxMultiSelect label="Community type" values={communityTypeOptions} selected={communityTypes} onChange={setCommunityTypes}/><CheckboxMultiSelect label="Quarters" values={quarterOptions} selected={quarters} onChange={changeQuarters}/><CheckboxMultiSelect label="Months" values={monthOptions} selected={months} onChange={setMonths}/></>;
   const filterBar=<>{filterControls}<button className="soft case-filter-button" onClick={()=>setFilterDrawer(true)}><AnimatedActionIcon type="filters"/>Filters {activeFilters>0&&<b>{activeFilters}</b>}</button><button className="soft indicator-filter-clear" disabled={!activeFilters} onClick={clearFilters}><AnimatedActionIcon type="reset"/>Reset</button><ExcelDownloadButton disabled={!report||loading} busy={exporting} onClick={exportAll}/><ExcelDownloadButton className="soft narrative-export-button" disabled={!report||loading} busy={narrativeExporting} onClick={exportNarrative}>Narrative</ExcelDownloadButton></>;
-  const openIds=(ids:string[],count:number,title:string,records:IndicatorSourceRecord[])=>setIdDrill({ids,count,title,records,revision:report?.revision});
+  const openIds=(ids:string[],count:number,title:string,records:IndicatorSourceRecord[],sourceRevision=report?.revision)=>setIdDrill({ids,count,title,records,revision:sourceRevision});
   const drillCaseTrigger=useRef<HTMLElement|null>(null);
   useEffect(()=>{if(!caseReviewOpen){drillCaseTrigger.current?.focus({preventScroll:true});drillCaseTrigger.current=null}},[caseReviewOpen]);
   const openDrillCase=(id:string)=>{drillCaseTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;onOpenCase?.(id)};
-  return <div className="indicator-reporting"><nav className="indicator-subnav" aria-label="Indicator reporting views"><button className={view==="report"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators");setView("report")}}><AnimatedSectionIcon Icon={TableProperties} iconStyle="table-properties" active={view==="report"} size={17}/>Indicators</button><button className={view==="analysis"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators","analysis");setView("analysis")}}><AnimatedSectionIcon Icon={ChartColumnIncreasing} iconStyle="chart-column-increasing" active={view==="analysis"} size={17}/>Analysis</button><button className={view==="check"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators","check");setView("check")}}><AnimatedSectionIcon Icon={CheckCheck} iconStyle="check-check" active={view==="check"} size={17}/>Reporting Check</button></nav><LegalScrollControls onFilters={()=>setFilterDrawer(true)} activeCount={activeFilters} onClear={clearFilters} compactFilters={<><div className="indicator-header-project"><CheckboxMultiSelect label="Projects" values={report?.filterOptions.projects||[]} selected={projects} onChange={setProjects}/></div><div className="indicator-header-month"><CheckboxMultiSelect label="Months" values={monthOptions} selected={months} onChange={setMonths}/></div></>}><div className="indicator-filter-bar">{filterBar}</div></LegalScrollControls>{filterDrawer&&<SharedFilterDrawer title="Filter indicator reporting" eyebrow="INDICATOR FILTERS" onClose={()=>setFilterDrawer(false)} onReset={clearFilters} resetDisabled={!activeFilters}
-      fields={[{key:"indicators",label:"Indicators",values:indicatorValues,selected:visibleIndicators,onChange:setSelectedIndicators,onResetSelection:()=>setSelectedIndicators(null),formatCaption:formatIndicator,defaultExpanded:false},{key:"projects",label:"Projects",values:report?.filterOptions.projects||[],selected:projects,onChange:setProjects},{key:"locations",label:"Project locations",values:locationOptions,selected:locations,onChange:setLocations},{key:"communityTypes",label:"Community type",values:communityTypeOptions,selected:communityTypes,onChange:setCommunityTypes},{key:"quarters",label:"Quarters",values:quarterOptions,selected:quarters,onChange:changeQuarters},{key:"months",label:"Months",values:monthOptions,selected:months,onChange:setMonths}]}/>}{error&&<div className="error glass">{error}</div>}{view==="check"?<IndicatorReportingCheck revision={revision} projects={projects} months={months} projectOptions={report?.filterOptions.projects||[]} monthOptions={report?.filterOptions.months||[]}/>:loading&&!report?<LegalSkeleton variant="indicator"/>:report&&(view==="report"?<div className={loading?"indicator-groups refreshing":"indicator-groups"}>{displayedReport?.groups.map((group)=><ExpandedIndicatorGroup key={group.id} group={group} ageGroups={report.ageGroups} achievementLabel={achievementLabel} onCopy={copyItem} onCopyTitle={copyTitle} onView={setFullView} onOpenIds={openIds}/>)}{!displayedReport?.groups.length&&!visibleIndicators.includes(durableSolutionsKey)&&<div className="legal-empty">No indicators selected. Open All filters to choose indicators.</div>}</div>:<IndicatorAnalysis report={displayedReport||report} monthlyReports={monthlyReports} loading={analysisLoading}/>)}{report&&view==="report"&&visibleIndicators.includes(durableSolutionsKey)&&<IdpDurableSolutions report={report}/>} <div hidden={caseReviewOpen} style={{display:caseReviewOpen?"none":"contents"}}>{fullView&&<IndicatorFullView item={fullView} ageGroups={report?.ageGroups||[]} onClose={()=>setFullView(null)} onOpenIds={openIds} onCopy={()=>void copyItem(fullView)}/>} {idDrill&&<BeneficiaryIdModal {...idDrill} onClose={()=>setIdDrill(null)} onCopy={copyText} onOpenCase={onOpenCase?openDrillCase:undefined}/>}</div> <NotificationToast message={toast} label="Copied"/></div>;
+  return <div className="indicator-reporting"><nav className="indicator-subnav" aria-label="Indicator reporting views"><button className={view==="report"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators");setView("report")}}><AnimatedSectionIcon Icon={TableProperties} iconStyle="table-properties" active={view==="report"} size={17}/>Indicators</button><button type="button" className={view==="activity"?"active":""} aria-pressed={view==="activity"} onClick={()=>{setFilterDrawer(false);setView("activity")}}><AnimatedSectionIcon Icon={ClipboardList} iconStyle="table-properties" active={view==="activity"} size={17}/>Activity Info</button><button type="button" className={view==="activity-check"?"active":""} aria-pressed={view==="activity-check"} onClick={()=>{setFilterDrawer(false);setView("activity-check")}}><AnimatedSectionIcon Icon={CheckCheck} iconStyle="check-check" active={view==="activity-check"} size={17}/>Activity Info Checking</button><button className={view==="analysis"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators","analysis");setView("analysis")}}><AnimatedSectionIcon Icon={ChartColumnIncreasing} iconStyle="chart-column-increasing" active={view==="analysis"} size={17}/>Analysis</button><button className={view==="check"?"active":""} onClick={()=>{legalLoadScheduler.promotePage("indicators","check");setView("check")}}><AnimatedSectionIcon Icon={CheckCheck} iconStyle="check-check" active={view==="check"} size={17}/>Reporting Check</button></nav>{view==="activity"||view==="activity-check"?<LegalActivityInfo key={view} revision={revision} onOpenRecords={openIds} checking={view==="activity-check"}/>:<><LegalScrollControls onFilters={()=>setFilterDrawer(true)} activeCount={activeFilters} onClear={clearFilters} compactFilters={<><div className="indicator-header-project"><CheckboxMultiSelect label="Projects" values={report?.filterOptions.projects||[]} selected={projects} onChange={setProjects}/></div><div className="indicator-header-month"><CheckboxMultiSelect label="Months" values={monthOptions} selected={months} onChange={setMonths}/></div></>}><div className="indicator-filter-bar">{filterBar}</div></LegalScrollControls>{filterDrawer&&<SharedFilterDrawer title="Filter indicator reporting" eyebrow="INDICATOR FILTERS" onClose={()=>setFilterDrawer(false)} onReset={clearFilters} resetDisabled={!activeFilters}
+      fields={[{key:"indicators",label:"Indicators",values:indicatorValues,selected:visibleIndicators,onChange:setSelectedIndicators,onResetSelection:()=>setSelectedIndicators(null),formatCaption:formatIndicator,defaultExpanded:false},{key:"projects",label:"Projects",values:report?.filterOptions.projects||[],selected:projects,onChange:setProjects},{key:"locations",label:"Project locations",values:locationOptions,selected:locations,onChange:setLocations},{key:"communityTypes",label:"Community type",values:communityTypeOptions,selected:communityTypes,onChange:setCommunityTypes},{key:"quarters",label:"Quarters",values:quarterOptions,selected:quarters,onChange:changeQuarters},{key:"months",label:"Months",values:monthOptions,selected:months,onChange:setMonths}]}/>}{error&&<div className="error glass">{error}</div>}{view==="check"?<IndicatorReportingCheck revision={revision} projects={projects} locations={locations} months={months}/>:loading&&!report?<LegalSkeleton variant="indicator"/>:report&&(view==="report"?<div className={loading?"indicator-groups refreshing":"indicator-groups"}>{displayedReport?.groups.map((group)=><ExpandedIndicatorGroup key={group.id} group={group} ageGroups={report.ageGroups} achievementLabel={achievementLabel} onCopy={copyItem} onCopyTitle={copyTitle} onView={setFullView} onOpenIds={openIds}/>)}{!displayedReport?.groups.length&&!visibleIndicators.includes(durableSolutionsKey)&&<div className="legal-empty">No indicators selected. Open All filters to choose indicators.</div>}</div>:<IndicatorAnalysis report={displayedReport||report} monthlyReports={monthlyReports} loading={analysisLoading}/>)}{report&&view==="report"&&visibleIndicators.includes(durableSolutionsKey)&&<IdpDurableSolutions report={report}/>}</>} <div hidden={caseReviewOpen} style={{display:caseReviewOpen?"none":"contents"}}>{fullView&&<IndicatorFullView item={fullView} ageGroups={report?.ageGroups||[]} onClose={()=>setFullView(null)} onOpenIds={openIds} onCopy={()=>void copyItem(fullView)}/>} {idDrill&&<BeneficiaryIdModal {...idDrill} onClose={()=>setIdDrill(null)} onCopy={copyText} onOpenCase={onOpenCase?openDrillCase:undefined}/>}</div> <NotificationToast message={toast} label="Copied"/></div>;
 }
 import './indicators.css';

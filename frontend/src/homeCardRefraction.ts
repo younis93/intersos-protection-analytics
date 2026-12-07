@@ -36,7 +36,7 @@ function drawDisplacementMap(context: CanvasRenderingContext2D, width: number, h
 
 export function mountHomeCardRefraction(group: HTMLDivElement) {
   // Safari and Firefox can parse this filter syntax without rendering it
-  // on a backdrop. Keep their CSS blur instead.
+  // on a backdrop. Keep their CSS-only glass finish.
   if (!/Chrome\/\d+/.test(navigator.userAgent) || /CriOS|EdgiOS|FxiOS/.test(navigator.userAgent)
       || !CSS.supports('backdrop-filter', 'url(#home-card-glass)') || typeof ResizeObserver !== 'function') return;
 
@@ -94,7 +94,7 @@ export function mountHomeCardRefraction(group: HTMLDivElement) {
       map.setAttribute('width', String(width));
       map.setAttribute('height', String(height));
       map.setAttribute('href', canvas.toDataURL());
-      card.style.setProperty('--home-glass-refraction', `url(#${filter.id}) blur(8px)`);
+      card.style.setProperty('--home-glass-refraction', `url(#${filter.id})`);
     }
   });
 

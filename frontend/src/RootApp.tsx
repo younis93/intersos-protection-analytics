@@ -1,7 +1,10 @@
 import {allowKoboDraftNavigation} from './koboDraftNavigation';
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {AppUpdateDialog} from './AppUpdateDialog';
+import {useAppUpdate} from './useAppUpdate';
 import Welcome from './Welcome';
 import KoboExportTray from './KoboExportTray';
+import DownloadCloseDialog from './DownloadCloseDialog';
 import {GUARDIAN_FOX_STORAGE_KEY} from './GuardianFox';
 import LegalPlatform from './LazyLegalPlatform';
 import KoboAnalysis from './LazyKoboAnalysis';
@@ -9,12 +12,24 @@ import StartupScreen from './StartupScreen';
 import {beginProcessingCardMotion} from './processingCardMotion';
 import {readStartupPage} from './startupPage';
 
-type Workspace='welcome'|'legal'|'kobo'|'custom';
+import FileToolsRoute from './FileToolsRoute';
+type Workspace='welcome'|'legal'|'kobo'|'custom'|'files';
 type StartupPhase='visible'|'exiting'|'hidden';
-const STARTUP_MINIMUM_MS=700;
 const STARTUP_EXIT_MS=360;
 const STARTUP_MAXIMUM_MS=8000;
-const workspaceFromUrl=():Workspace=>{const hash=window.location.hash;if(!hash||hash==='#'||hash==='#/')return 'welcome';if(hash==='#/custom'||hash.startsWith('#/custom/'))return 'custom';if(hash==='#/kobo'||hash.startsWith('#/kobo/'))return 'kobo';if(!hash.startsWith('#/legal'))window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/legal/overview`);return 'legal'};
+const workspaceFromUrl=():Workspace=>{
+ const hash=window.location.hash;
+ if(!hash||hash==='#'||hash==='#/')return 'welcome';
+ if(hash==='#/custom'||hash.startsWith('#/custom/'))return 'custom';
+ if(hash==='#/kobo'||hash.startsWith('#/kobo/'))return 'kobo';
+ if(/^#\/?legal\/downloads(?:\/|$)/.test(hash)){
+  window.history.replaceState(null,'','#/files/downloads');
+  return 'files';
+ }
+ if(hash==='#/files'||hash.startsWith('#/files/'))return 'files';
+ if(!hash.startsWith('#/legal'))window.history.replaceState(null,'',`${window.location.pathname}${window.location.search}#/legal/overview`);
+ return 'legal';
+};
 
 
 function WorkspaceApp(){
@@ -35,8 +50,11 @@ function WorkspaceApp(){
  });
  const [startupReady,setStartupReady]=useState(false);
  const [startupPhase,setStartupPhase]=useState<StartupPhase>(()=>desktopStartup?'hidden':'visible');
- const startupBeganAt=useRef(performance.now());
  const [foxUnlocked,setFoxUnlocked]=useState(()=>{try{return localStorage.getItem(GUARDIAN_FOX_STORAGE_KEY)==='true'}catch{return false}});
+ const homeUpdateBlocked=useRef(false);
+ const setHomeUpdateBlocked=useCallback((blocked:boolean)=>{homeUpdateBlocked.current=blocked},[]);
+ const canAutoOpenUpdate=useCallback(()=>!homeUpdateBlocked.current,[]);
+ const update=useAppUpdate(canAutoOpenUpdate);
  useEffect(()=>{
   const sync=(event:HashChangeEvent)=>{
    if(!allowKoboDraftNavigation(event))return;
@@ -51,7 +69,6 @@ function WorkspaceApp(){
  useEffect(()=>{if(desktopStartup||workspace!=='legal'||startupReady)return;const timer=window.setTimeout(()=>setStartupReady(true),STARTUP_MAXIMUM_MS);return()=>window.clearTimeout(timer)},[desktopStartup,workspace,startupReady]);
  useEffect(()=>{
   if(desktopStartup||!startupReady)return;
-  const remaining=Math.max(0,STARTUP_MINIMUM_MS-(performance.now()-startupBeganAt.current));
   let exitTimer:number|undefined;
   const revealTimer=window.setTimeout(()=>{
    if(document.querySelector('.legal-upload-overlay:not(.is-minimized)')){
@@ -63,14 +80,22 @@ function WorkspaceApp(){
     setStartupPhase('exiting');
     exitTimer=window.setTimeout(()=>setStartupPhase('hidden'),STARTUP_EXIT_MS);
    }
-  },remaining);
+  },0);
   return()=>{window.clearTimeout(revealTimer);if(exitTimer!==undefined)window.clearTimeout(exitTimer)};
  },[desktopStartup,startupReady]);
  const markStartupReady=useCallback(()=>setStartupReady(true),[]);
  const unlockFox=()=>{setFoxUnlocked(true);try{localStorage.setItem(GUARDIAN_FOX_STORAGE_KEY,'true')}catch{/* The fox remains available for this session. */}};
- if(workspace==='welcome')return <Welcome foxUnlocked={foxUnlocked} onFoxUnlock={unlockFox}/>;
- if(workspace==='kobo'||workspace==='custom')return <KoboAnalysis key={workspace} workspace={workspace}/>;
- return <><div className={desktopStartup?'desktop-app-content':'startup-app-content'} aria-hidden={startupPhase!=='hidden'} inert={startupPhase!=='hidden'?true:undefined}><LegalPlatform onStartupReady={markStartupReady} checkSavedSource={desktopStartup&&openedFromHome}/></div>{startupPhase!=='hidden'&&<StartupScreen phase={startupPhase}/>}</>;
+ let content;
+ if(workspace==='welcome'){
+  content=<Welcome foxUnlocked={foxUnlocked} onFoxUnlock={unlockFox} update={update} onUpdateBlockedChange={setHomeUpdateBlocked}/>;
+ }else if(workspace==='kobo'||workspace==='custom'){
+  content=<KoboAnalysis key={workspace} workspace={workspace}/>;
+ }else if(workspace==='files'){
+  content=<FileToolsRoute/>;
+ }else{
+  content=<><div className={desktopStartup?'desktop-app-content':'startup-app-content'} aria-hidden={startupPhase!=='hidden'} inert={startupPhase!=='hidden'?true:undefined}><LegalPlatform onStartupReady={markStartupReady} checkSavedSource={desktopStartup&&openedFromHome}/></div>{startupPhase!=='hidden'&&<StartupScreen phase={startupPhase}/>}</>;
+ }
+ return <>{content}<AppUpdateDialog {...update}/></>;
 }
 
-export default function RootApp(){return <><WorkspaceApp/><KoboExportTray/></>}
+export default function RootApp(){return <><WorkspaceApp/><KoboExportTray/><DownloadCloseDialog/></>}

@@ -12,10 +12,11 @@ from .excel_export import Alignment, Font, PatternFill
 from .file_security import safe_spreadsheet_value, validate_xlsx_archive
 from .legal_platform import format_excel_dates
 from .filter_selection import matches_selection, resolve_selection, split_selection
-from .indicator_reporting import AGE_GROUPS, PreparedIndicatorData, build_indicator_report, build_monthly_reports, available_reporting_months, reporting_period_bounds
+from .indicator_reporting import AGE_GROUPS, REPORT_ROWS, PreparedIndicatorData, build_monthly_reports, available_reporting_months, reporting_period_bounds
 
 
 MONTH_START_COLUMNS = tuple(4 + (40 * index) for index in range(12))
+MONTH_TOTAL_OFFSET = 39
 POPULATION_OFFSETS = {"syrian-refugee": 0, "non-syrian-refugee": 13, "idp": 26}
 SEX_AGE = tuple((sex, age) for sex in ("male", "female") for age in AGE_GROUPS)
 
@@ -172,20 +173,27 @@ class IndicatorMasterWorkbook:
         }
 
     def _parse(self) -> None:
-        cached = load_workbook(BytesIO(self.raw), data_only=True, read_only=False)
-        sheet = cached[self.sheet_name]
-        self.months = [_month(sheet.cell(1, col).value, index) for index, col in enumerate(MONTH_START_COLUMNS)]
+        cached = load_workbook(BytesIO(self.raw), data_only=True, read_only=True)
+        last_row = max(end for _, end, _, _ in INDICATOR_BLOCKS.values())
+        last_column = MONTH_START_COLUMNS[-1] + MONTH_TOTAL_OFFSET
+        try:
+            rows = list(cached[self.sheet_name].iter_rows(max_row=last_row, max_col=last_column, values_only=True))
+        finally:
+            cached.close()
+        rows.extend([(None,) * last_column] * (last_row - len(rows)))
+        self.months = [_month(rows[0][col - 1], index) for index, col in enumerate(MONTH_START_COLUMNS)]
         for row, expected in EXPECTED_WORKBOOK_TITLES.items():
-            actual = str(sheet.cell(row, 1).value or "").strip()
+            actual = str(rows[row - 1][0] or "").strip()
             if _key(actual) != _key(expected):
                 self.warnings.append(f'Expected indicator row {row} to contain "{expected}"; found "{actual or "blank"}".')
         unmapped_locations: set[str] = set()
         for indicator_id, (start, end, population_group, aggregate) in INDICATOR_BLOCKS.items():
             populations = tuple(POPULATION_OFFSETS) if population_group == "all" else (("syrian-refugee", "non-syrian-refugee") if population_group == "refugee" else ("idp",))
             for row in range(start, end + 1):
-                pair = _canonical_pair(sheet.cell(row, 2).value, sheet.cell(row, 3).value, aggregate)
+                values = rows[row - 1]
+                pair = _canonical_pair(values[1], values[2], aggregate)
                 if not pair:
-                    unmapped_locations.add(f"{sheet.cell(row, 2).value or 'blank'} / {sheet.cell(row, 3).value or 'blank'}")
+                    unmapped_locations.add(f"{values[1] or 'blank'} / {values[2] or 'blank'}")
                     continue
                 project, location = pair
                 for month_index, month_col in enumerate(MONTH_START_COLUMNS):
@@ -193,9 +201,11 @@ class IndicatorMasterWorkbook:
                     for population in populations:
                         base_col = month_col + POPULATION_OFFSETS[population]
                         for offset, (sex, age) in enumerate(SEX_AGE):
-                            value_cell = sheet.cell(row, base_col + offset)
-                            value = _number(value_cell.value)
+                            value = _number(values[base_col + offset - 1])
                             self.values[(indicator_id, month, project, location, population, sex, age)] = value
+                    total = _number(values[month_col + MONTH_TOTAL_OFFSET - 1])
+                    if total is not None:
+                        self.values[(indicator_id, month, project, location, "all", "total", "total")] = total
         for label in sorted(unmapped_locations):
             self.warnings.append(f"Workbook project/location is not mapped: {label}.")
 
@@ -229,7 +239,30 @@ def _platform_values(report: dict[str, Any], month: str) -> tuple[dict[tuple[str
             for project, location, row_values in source_rows:
                 for index, (sex, age) in enumerate(SEX_AGE):
                     values[(indicator_id, month, project, location, population, sex, age)] = int(row_values[index] or 0)
+                total_key = (indicator_id, month, project, location, "all", "total", "total")
+                values[total_key] = values.get(total_key, 0) + sum(row_values)
     return values, titles
+
+
+def _comparison_values(platform, workbook, aggregate_months):
+    active_keys = {key for source in (platform, workbook) for key, value in source.items() if value}
+    if not aggregate_months:
+        for key in sorted(active_keys):
+            yield key, platform.get(key), workbook.get(key), key in workbook
+        return
+
+    groups = {}
+    for key in active_keys:
+        # A month with no reported activity in either source contributes zero.
+        # Every month with a nonzero value in either source remains in the rollup.
+        groups.setdefault((key[0], "Selected months", *key[2:]), []).append(key)
+    for scope, keys in sorted(groups.items()):
+        platform_values = [platform.get(key) for key in keys]
+        workbook_values = [workbook.get(key) for key in keys]
+        yield (scope,
+               sum(platform_values) if None not in platform_values else None,
+               sum(workbook_values) if None not in workbook_values else None,
+               any(key in workbook for key in keys))
 
 
 def reconcile(master: IndicatorMasterWorkbook, frames: dict[str, Any], request: Any, *, prepared: PreparedIndicatorData | None = None, cached_reports=None) -> dict[str, Any]:
@@ -245,6 +278,8 @@ def reconcile(master: IndicatorMasterWorkbook, frames: dict[str, Any], request: 
     months = sorted(set(months) & set(master.months))
     if not months:
         raise ValueError("No common reporting month is available between the current filters and the master workbook.")
+    if not master.values:
+        raise ValueError("The selected sheet has no mapped indicator data. Choose the Reporting Tool sheet.")
 
     platform: dict[tuple[str, str, str, str, str, str, str], int] = {}
     titles: dict[str, str] = {}
@@ -256,11 +291,15 @@ def reconcile(master: IndicatorMasterWorkbook, frames: dict[str, Any], request: 
         platform.update(month_values)
         titles.update(month_titles)
 
-    # Zero means no reported value in either source. Excluding it from each
-    # source independently removes empty dimensional combinations without
-    # hiding a nonzero value that exists on the other side.
-    platform = {key: value for key, value in platform.items() if value != 0}
-    master_values = {key: value for key, value in master.values.items() if key[1] in months and value != 0}
+    # A project subtotal is comparable only when all its locations are in scope.
+    partial_projects = {project for project, location in REPORT_ROWS
+                        if not matches_selection(location, request.projectLocations)}
+    def comparable_scope(key):
+        return key[3] != "All project locations" or key[2] not in partial_projects
+
+    master_values = {key: value for key, value in master.values.items() if key[1] in months and comparable_scope(key)}
+    platform = {key: value for key, value in platform.items()
+                if comparable_scope(key) and (key[5] != "total" or (not request.communityTypes and key in master_values))}
     if request.projects:
         master_values = {key: value for key, value in master_values.items() if matches_selection(key[2], request.projects)}
     if request.projectLocations:
@@ -277,23 +316,26 @@ def reconcile(master: IndicatorMasterWorkbook, frames: dict[str, Any], request: 
 
     rows = []
     summary = {"matched": 0, "different": 0, "workbookOnly": 0, "platformOnly": 0, "missingWorkbook": 0}
-    for key in sorted(set(platform) | set(master_values)):
+    aggregate_months = getattr(request, "aggregateMonths", False)
+    for key, platform_value, workbook_value, workbook_present in _comparison_values(platform, master_values, aggregate_months):
         indicator_id, month, project, location, population, sex, age = key
-        platform_present, workbook_present = key in platform, key in master_values
-        platform_value, workbook_value = platform.get(key), master_values.get(key)
-        if workbook_present and workbook_value is None:
+        if platform_value is None and workbook_value is None:
+            status = "incomplete-total"; summary["incompleteTotal"] = summary.get("incompleteTotal", 0) + 1
+        elif workbook_present and workbook_value is None:
             status = "missing-workbook"; summary["missingWorkbook"] += 1
-        elif platform_present and workbook_present and platform_value == workbook_value:
+        elif platform_value is not None and workbook_value is not None and platform_value == workbook_value:
             status = "matched"; summary["matched"] += 1
-        elif platform_present and workbook_present:
+        elif platform_value is not None and workbook_value is not None:
             status = "different"; summary["different"] += 1
-        elif workbook_present:
+        elif workbook_value is not None:
             status = "workbook-only"; summary["workbookOnly"] += 1
         else:
             status = "platform-only"; summary["platformOnly"] += 1
+        if status == "matched" and getattr(request, "differencesOnly", False):
+            continue
         rows.append({
             "indicatorId": indicator_id,
-            "indicator": titles.get(indicator_id, indicator_id),
+            "indicator": titles.get(indicator_id, EXPECTED_WORKBOOK_TITLES[INDICATOR_BLOCKS[indicator_id][0]]),
             "month": month,
             "project": project,
             "location": location,
@@ -306,7 +348,8 @@ def reconcile(master: IndicatorMasterWorkbook, frames: dict[str, Any], request: 
             "status": status,
         })
     summary["warnings"] = len(master.warnings)
-    return {"metadata": master.metadata(), "months": months, "summary": summary, "rows": rows, "warnings": master.warnings}
+    return {"metadata": master.metadata(), "months": months, "aggregateMonths": aggregate_months,
+            "summary": summary, "rows": rows, "warnings": master.warnings}
 
 
 def build_reconciliation_workbook(result: dict[str, Any]) -> bytes:
@@ -317,11 +360,15 @@ def build_reconciliation_workbook(result: dict[str, Any]) -> bytes:
     summary_sheet.append(["Master workbook", result["metadata"]["filename"]])
     summary_sheet.append(["Worksheet", result["metadata"]["sheet"]])
     summary_sheet.append(["Months", ", ".join(result["months"])])
+    if result.get("aggregateMonths"):
+        summary_sheet.append(["View", "Selected months total"])
     summary_sheet.append([])
     summary_sheet.append(["Status", "Count"])
     labels = (("Matched", "matched"), ("Different", "different"), ("Workbook only", "workbookOnly"), ("Platform only", "platformOnly"), ("Missing workbook value", "missingWorkbook"), ("Warnings", "warnings"))
     for label, key in labels:
         summary_sheet.append([label, result["summary"].get(key, 0)])
+    if result["summary"].get("incompleteTotal"):
+        summary_sheet.append(["Incomplete totals", result["summary"]["incompleteTotal"]])
 
     detail = workbook.create_sheet("Comparison")
     columns = ["Indicator", "Month", "Project", "Location", "Population", "Sex", "Age group", "Platform value", "Excel value", "Variance", "Status"]

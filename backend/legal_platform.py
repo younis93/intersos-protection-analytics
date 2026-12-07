@@ -154,12 +154,14 @@ def filter_rows(frame: pd.DataFrame, column: str, selections: list[str]) -> pd.D
         return frame[selection_mask(months, selections)]
     return frame[selection_mask(frame[column].fillna("").astype(str).str.strip(), selections)]
 VERSION_SUFFIX = re.compile(r"\s*\((\d+)\)\s*$")
+BIRTH_DATE_MATCH_RULE = "Date of birth matches identification or creation date"
 ACTIONS = {
     "Possible duplicate name": "Verify the potential duplicate with the responsible lawyer. Where duplication is confirmed, notify the IM Officer to arrange deletion of the redundant case. The lawyer must update the physical file and PR record to retain the correct Case ID.",
     "Possible duplicate contact and name": "Verify the matching contact number and identity details with the responsible lawyer. Where duplication is confirmed, notify the IM Officer to arrange deletion of the redundant case.",
     "Invalid contact number": "Verify the phone number against the case file and correct it in the platform.",
     "Case without assessment": "The responsible lawyer must complete and link the required assessment in the platform.",
     "Invalid age": "Verify age and date of birth, then correct the inaccurate or missing value.",
+    BIRTH_DATE_MATCH_RULE: "Verify the date of birth against the case file and correct any inaccurate date in the platform.",
     "Marital status below 18": "Review the age and marital-status entries and document any confirmed child-marriage concern.",
     "Spouse below 18": "Verify the spouse date of birth and review the case for child-protection concerns.",
     "Check Community Type vs Nationality": "Verify the Community Type, Nationality, and Project against the case file, then correct the beneficiary classification in the platform.",
@@ -184,12 +186,13 @@ ACTIONS = {
     "Duplicate service": "Compare the service records and correct or remove the duplicate in the source platform.",
     "Duplicate service without Assessment ID": "Compare the service records across assessments and correct or remove the duplicate in the source platform.",
     "Missing Type of Document": "Check the service record and complete Type of Document before reporting.",
-    "Beneficiary below 18 with legal counselling": "Verify the beneficiary date of birth and counselling record, then document the review outcome.",
+    "Beneficiary below 15 with legal counselling": "Verify the beneficiary date of birth and counselling record, then document the review outcome.",
     "Orphaned assessment relationship": "Correct the Assessment ID or link the service to an existing assessment.",
     "Possible duplicate participant name": "Check whether the matching name belongs to the same person before making any correction.",
     "Duplicate participant in session": "Verify the participant and session topic, then remove or correct the confirmed duplicate record.",
 }
 REVIEW_FINDING_ARABIC = {
+    BIRTH_DATE_MATCH_RULE: "تطابق تاريخ الميلاد مع تاريخ تحديد الحالة أو تاريخ إنشاء السجل",
     "Possible duplicate name": "اشتباه في تكرار الاسم",
     "Possible duplicate contact and name": "اشتباه في تكرار رقم الاتصال والاسم",
     "Invalid contact number": "رقم اتصال غير صالح",
@@ -219,15 +222,15 @@ REVIEW_FINDING_ARABIC = {
     "Current and previous month duplicate": "تكرار الخدمة بين الشهر الحالي وشهر سابق",
     "Orphaned assessment relationship": "خدمة مرتبطة بتقييم غير موجود",
     "Missing Type of Document": "نوع الوثيقة غير محدد",
-    "Beneficiary below 18 with legal counselling": "مستفيد دون سن 18 عاماً تلقى استشارة قانونية",
+    "Beneficiary below 15 with legal counselling": "مستفيد دون سن 15 عاماً تلقى استشارة قانونية",
     "Legal service date after today": "تاريخ الخدمة القانونية لاحق لتاريخ اليوم",
     "Duplicate participant in session": "مشارك مكرر في الجلسة",
     "Possible duplicate participant name": "اشتباه في تكرار اسم المشارك",
 }
 REGISTERED_RULES = {
-    "beneficiaries": ("Possible duplicate name","Possible duplicate contact and name","Invalid contact number","Case without assessment","Invalid age","Marital status below 18","Spouse below 18","Check Community Type vs Nationality"),
+    "beneficiaries": ("Possible duplicate name","Possible duplicate contact and name","Invalid contact number","Case without assessment","Invalid age",BIRTH_DATE_MATCH_RULE,"Marital status below 18","Spouse below 18","Check Community Type vs Nationality"),
     "assessments": ("Beneficiary has multiple assessments","Selected month with previous assessment","Assessment without services","Pending assessment","Open counselling-only assessment","Open assessment with all services closed","Blank legal service need","Detained beneficiary has counselling only","Adult representation without counselling","Type of Legal Service in Assessment vs Services","Detention/immigration inconsistency","Representation while not detained","Type of document in Assessments vs Services","Detained beneficiary below 10 years","Detention Governorate mismatch","Assessment date after today"),
-    "legalservices": ("Duplicate service","Duplicate service without Assessment ID","Current and previous month duplicate","Orphaned assessment relationship","Missing Type of Document","Legal service date after today","Beneficiary below 18 with legal counselling"),
+    "legalservices": ("Duplicate service","Duplicate service without Assessment ID","Current and previous month duplicate","Orphaned assessment relationship","Missing Type of Document","Legal service date after today","Beneficiary below 15 with legal counselling"),
     "awareness": ("Duplicate participant in session","Invalid contact number","Possible duplicate participant name"),
 }
 from .hotline_review import RULES as HOTLINE_REVIEW_RULES, COMBINED_NAME_RULE as HOTLINE_COMBINED_NAME_RULE
@@ -411,6 +414,26 @@ EXCEL_DATE_FORMAT = '[$-en-US]yyyy-mmmm-dd'
 EXPLORER_DATE_FORMAT = EXCEL_DATE_FORMAT
 _EXCEL_DATE_PATTERN = re.compile(r"^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T\s].*)?|\d{1,2}[/-]\d{1,2}[/-]\d{4}(?:\s.*)?)$")
 _EXCEL_ISO_DATE_PATTERN = re.compile(r"^\d{4}-")
+
+
+def _beneficiary_review_date_columns(columns):
+    birth = _find(columns, "Date of Birth", "DoB")
+    if birth == _find(columns, "Spouse DoB", "Spouse Date of Birth"):
+        birth = None
+    return birth, _find(columns, "Date of Identification"), _find(columns, "Created On")
+
+
+def _beneficiary_review_date(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if not _EXCEL_DATE_PATTERN.fullmatch(value):
+            return pd.NaT
+        iso = bool(_EXCEL_ISO_DATE_PATTERN.match(value))
+        value = pd.to_datetime(value, errors="coerce", dayfirst=not iso, format="ISO8601" if iso else None)
+    if pd.isna(value) or not isinstance(value, date):
+        return pd.NaT
+    # Preserve the calendar day written in the source, even for offset timestamps.
+    return pd.Timestamp(value).tz_localize(None)
 
 
 def format_excel_dates(workbook: Any, number_format: str = EXCEL_DATE_FORMAT) -> None:
@@ -699,11 +722,15 @@ class LegalStore:
             ) if column.dtype == object else column)
             date_cols = [c for c in df.columns if DATE_HINT.search(c)]
             request_date=_find(list(df.columns),"Date of the Request") if name=="assessments" else None
+            beneficiary_review_dates = _beneficiary_review_date_columns(list(df.columns)) if name == "beneficiaries" else ()
             clean_dates=[] if name == "legalhotlines" else date_cols
             operation.advance(f"Cleaning:{name}",1,len(clean_dates)+1)
             for clean_index, column in enumerate(clean_dates,start=1):
                 # Assessment Date of the Request is the sole source field entered as month/day/year.
-                parsed = pd.to_datetime(df[column], errors="coerce", dayfirst=column != request_date, format="mixed")
+                if column in beneficiary_review_dates:
+                    parsed = distinct_transform(df[column], _beneficiary_review_date)
+                else:
+                    parsed = pd.to_datetime(df[column], errors="coerce", dayfirst=column != request_date, format="mixed")
                 supplied=df[column].notna() & df[column].astype(str).str.strip().ne("")
                 # Keep malformed spouse dates available to the review rule instead of
                 # converting them to missing values during general date normalization.
@@ -1360,9 +1387,30 @@ class LegalStore:
                 resolved[(dataset,rule,identifier_type,identifier_value)]=current
         return resolved
 
+    def _beneficiary_birth_date_match_flags(self, frame: pd.DataFrame) -> list[dict[str, Any]]:
+        birth, identification, created = _beneficiary_review_date_columns(list(frame.columns))
+        if not birth or not (identification or created):
+            return []
+        if frame.empty:
+            return []
+        birth_days = distinct_transform(frame[birth], _beneficiary_review_date).dt.normalize()
+        comparisons = [
+            (label, birth_days.eq(distinct_transform(frame[column], _beneficiary_review_date).dt.normalize()))
+            for label, column in (("Date of Identification", identification), ("Created On", created))
+            if column
+        ]
+        matches = pd.DataFrame(dict(comparisons), index=frame.index)
+        out: list[dict[str, Any]] = []
+        for index, matched in matches.loc[matches.any(axis=1)].iterrows():
+            fields = " and ".join(matched.index[matched])
+            self._flag(out, "beneficiaries", BIRTH_DATE_MATCH_RULE, "Medium", index, frame.loc[index],
+                       f"Date of birth matches {fields}.")
+        return out
+
     def _beneficiary_flags(self) -> list[dict[str, Any]]:
         df = self.frames["beneficiaries"]; out: list[dict[str, Any]] = self._name_match_flags(excluded_case_ids=self._excluded_case_ids("Possible duplicate name"))
         out += self._contact_name_match_flags(excluded_case_ids=self._excluded_case_ids("Possible duplicate contact and name"))
+        out += self._beneficiary_birth_date_match_flags(df)
         phone = _find(list(df.columns), "Contact Number")
         if phone:
             ignored_prefixes = ("54","55","15","93","94","95","96","98","99","62","46","89","6939","4915","2376","9054","2951","4916")
@@ -1926,8 +1974,8 @@ class LegalStore:
             for i,row in source_records(df):
                 age=age_from_date(row.get(dob,""))
                 counselling=any(normalize_legal_service_type(value)=="legal counselling" for value in split_multi_value(row.get(provided,"")))
-                if age is not None and 0 <= age < 18 and counselling:
-                    self._flag(out,"legalservices","Beneficiary below 18 with legal counselling","Warning",i,row,f"Current age is {age} based on date of birth; Type of Service Provided includes legal counselling")
+                if age is not None and 0 <= age < 15 and counselling:
+                    self._flag(out,"legalservices","Beneficiary below 15 with legal counselling","Warning",i,row,f"Current age is {age} based on date of birth; Type of Service Provided includes legal counselling")
                     out[-1]["requestedServiceTypes"]=needs_by_assessment.get(clean_id(row.get(aid,"")),"") if aid else ""
         if beneficiary and provided and document_type:
             keys={}; keys_without_assessment={}
@@ -2101,6 +2149,10 @@ class LegalStore:
             exact_name_rows=apply_runtime_filters(context["exactNameRows"])
             observed["Possible duplicate name"]=len(exact_name_rows)
         rule_counts={name:int(observed.get(name,0)) for name in context["registeredRules"]}
+        closure_counts={}
+        if dataset=="assessments":
+            for requested,label in ((True,"Closure requested by lawyer"),(False,"Closure not requested by lawyer")):
+                closure_counts[f"Open assessment with all services closed ({label})"]=sum(item["rule"]=="Open assessment with all services closed" and (str(item.get("requestForClosedStatus","")).strip().casefold()=="yes")==requested for item in filtered_rows)
         rows=exact_name_rows if exact_matches_only and rule=="Possible duplicate name" else filtered_rows
         if rule: rows=[item for item in rows if item["rule"]==rule]
         if rule in {"Marital status below 18", "Spouse below 18"}:
@@ -2110,7 +2162,7 @@ class LegalStore:
             rows.sort(key=lambda item:(normalize_name(item.get("name","")),str(item.get("name","")).casefold(),str(item.get("awarenessId","")).casefold()))
         start=(page-1)*page_size
         rules=sorted({r["rule"] for r in self.flags.get(dataset,[])})
-        return {"unavailableRules":context["unavailableRules"],"dataset":dataset,"total":len(rows),"page":page,"pageSize":page_size,"rules":list(REGISTERED_RULES.get(dataset,rules)),"ruleCounts":rule_counts,"filterOptions":linked_options,"fieldFilterOptions":field_options,"availableMonths":context["availableMonths"],"activeComparisonMonth":context["activeComparisonMonth"],"nameRecordCount":context["nameRecordCount"],"eligibleNameRecordCount":context["eligibleNameRecordCount"],"nameCompareCharsApplied":bounded_chars,"allowNameVariationsApplied":bool(allow_name_variations),"rows":rows[start:start+page_size]}
+        return {"unavailableRules":context["unavailableRules"],"dataset":dataset,"total":len(rows),"page":page,"pageSize":page_size,"rules":list(REGISTERED_RULES.get(dataset,rules)),"ruleCounts":rule_counts,"closureRuleCounts":closure_counts,"filterOptions":linked_options,"fieldFilterOptions":field_options,"availableMonths":context["availableMonths"],"activeComparisonMonth":context["activeComparisonMonth"],"nameRecordCount":context["nameRecordCount"],"eligibleNameRecordCount":context["eligibleNameRecordCount"],"nameCompareCharsApplied":bounded_chars,"allowNameVariationsApplied":bool(allow_name_variations),"rows":rows[start:start+page_size]}
 
     def review_export(self,dataset:str,comparison_month:str="",name_compare_chars:int=15,allow_name_variations:bool=False,exact_matches_only:bool=False,selected_rules:list[str]|None=None,severity:str="",lawyer:str="",project:str="",location:str="",date:str="",search:str="",ignore_court_verdict:bool=False,ignore_court_verdict_rules:set[str]|None=None,filters:dict[str,list[str]]|None=None)->bytes:
         from openpyxl import Workbook
@@ -2128,7 +2180,14 @@ class LegalStore:
             if self._amal_only_assessment_projects(): flags=[row for row in flags if row["rule"] not in AMAL_HIDDEN_ASSESSMENT_RULES]
         elif dataset=="legalservices":flags+=self._service_month_flags(comparison_month)[0]
         flags=[row for row in flags if not self._is_excluded(row)]
-        if selected_rules is not None: flags=[row for row in flags if row.get("rule") in selected_rules]
+        if selected_rules is not None:
+            def selected_finding(row):
+                if row.get("rule") in selected_rules: return True
+                if row.get("rule")=="Open assessment with all services closed":
+                    label="Closure requested by lawyer" if str(row.get("requestForClosedStatus","")).strip().casefold()=="yes" else "Closure not requested by lawyer"
+                    return f"Open assessment with all services closed ({label})" in selected_rules
+                return False
+            flags=[row for row in flags if selected_finding(row)]
         for key,selection in (("severity",severity),("lawyer",lawyer),("project",project),("location",location)):
             if selection: flags=[row for row in flags if row.get(key)==selection]
         if date:
@@ -2188,7 +2247,14 @@ class LegalStore:
             if rule in {"Marital status below 18","Spouse below 18"}: page_columns.append(("Marital status","maritalStatus",("Marital Statues","Marital Status")))
             if rule=="Spouse below 18": page_columns.extend([("Spouse name","spouseName",("Spouse name",)),("Spouse date of birth","spouseDateOfBirth",("Spouse DoB",)),("Spouse current age","spouseAge",())])
             page_columns.append(("Phone number","phone",("Contact Number","Phone Number")))
-            if dataset=="beneficiaries": page_columns.extend([("Date of birth","dateOfBirth",("Date of Birth","DoB")),("Assessment","assessmentId",("Assessment ID",))])
+            if dataset=="beneficiaries":
+                page_columns.append(("Date of birth","dateOfBirth",("Date of Birth","DoB")))
+                if rule == BIRTH_DATE_MATCH_RULE:
+                    page_columns.extend([
+                        ("Date of Identification", "identificationDate", ("Date of Identification",)),
+                        ("Created On", "createdOn", ("Created On",)),
+                    ])
+                page_columns.append(("Assessment","assessmentId",("Assessment ID",)))
             elif dataset=="awareness": page_columns.append(("Session topic","sessionTopic",("Session Topic","Topic")))
             else:
                 if dataset=="assessments": page_columns.append(("Date of assessment","assessmentDate",("Date of Assessment",)))
@@ -2197,7 +2263,7 @@ class LegalStore:
                 if rule=="Detention/immigration inconsistency": page_columns.extend([("Is the beneficiary detained","beneficiaryDetained",("Is the beneficiary detained",)),("Is it an immigration related charge?","immigrationRelatedCharge",("Is it an immigration related charge",))])
                 if rule=="Detained beneficiary below 10 years": page_columns.extend([("Is the beneficiary detained","beneficiaryDetained",("Is the beneficiary detained",)),("Date of birth","dateOfBirth",("Date of Birth","DoB")),("Current age","beneficiaryAge",())])
                 if rule=="Selected month with previous assessment": page_columns.append(("Created On","createdOn",("Created On",)))
-                if rule=="Beneficiary below 18 with legal counselling": page_columns.extend([("Date of birth","dateOfBirth",("Date of Birth","DoB")),("Current age","beneficiaryAge",()),("Date of service","serviceDate",("Date of Service Provision",)),("Type of Service Provided","serviceTypeProvided",("Type of Service Provided",)),("Assessment service needed","requestedServiceTypes",())])
+                if rule=="Beneficiary below 15 with legal counselling": page_columns.extend([("Date of birth","dateOfBirth",("Date of Birth","DoB")),("Current age","beneficiaryAge",()),("Date of service","serviceDate",("Date of Service Provision",)),("Type of Service Provided","serviceTypeProvided",("Type of Service Provided",)),("Assessment service needed","requestedServiceTypes",())])
                 if rule=="Representation while not detained": page_columns.append(("Type of documents to be issued","typeOfDocument",("Type of documents to be issued","Type of Document")))
                 if rule=="Type of document in Assessments vs Services": page_columns.extend([("Finding","comparisonFinding",()),("Assessment documents","assessmentDocuments",()),("Service documents","serviceDocuments",())])
                 if rule=="Type of Legal Service in Assessment vs Services": page_columns.extend([("Assessment service needed","requestedServiceTypes",()),("Service type provided","providedServiceTypes",())])
@@ -2703,8 +2769,12 @@ class LegalStore:
         for raw,label in aliases.items():result['beneficiaries::'+raw]=result[label]
         return result
 
-    def case(self,query:str,filters:dict[str,list[str]]|None=None,limit:int=20,view_mode:str="cards",page:int=1,page_size:int=100,sort_column:str="",sort_direction:str="asc",selected_columns:list[str]|None=None, *, column_filters=None) -> dict[str, Any]:
-        b=self.frames["beneficiaries"];bid=_find(list(b.columns),"Case ID");candidate_ids=self._case_candidate_ids(query,filters)
+    def case(self,query:str,filters:dict[str,list[str]]|None=None,limit:int=20,view_mode:str="cards",page:int=1,page_size:int=100,sort_column:str="",sort_direction:str="asc",selected_columns:list[str]|None=None, *, column_filters=None, case_ids:list[str]|None=None) -> dict[str, Any]:
+        b=self.frames["beneficiaries"];bid=_find(list(b.columns),"Case ID")
+        exact_ids = {clean_id(case_id) for case_id in case_ids or []} - {""}
+        candidate_ids = exact_ids if case_ids and not query and not filters else self._case_candidate_ids(query,filters)
+        if case_ids:
+            candidate_ids &= exact_ids
         found=b[b[bid].map(clean_id).isin(candidate_ids)]
         if column_filters:
             from .column_filters import apply_column_filters
@@ -2720,7 +2790,7 @@ class LegalStore:
                 found=found.assign(__sort=key).sort_values("__sort",ascending=sort_direction!="desc",na_position="last",kind="stable").drop(columns="__sort")
             total_cases=len(found);page=max(1,page);page_size=max(1,min(100,page_size));start=(page-1)*page_size;found=found.iloc[start:start+page_size]
         else:
-            total_cases=len(found);found=found.head(limit if query.strip() or filters or limit>20 else min(limit,12))
+            total_cases=len(found);found=found.head(limit if query.strip() or filters or case_ids or limit>20 else min(limit,12))
         cases=[]
         for _, row in found.iterrows():
             case_id=clean_id(row[bid]); assessments=self._related("assessments","Beneficiary ID",case_id)

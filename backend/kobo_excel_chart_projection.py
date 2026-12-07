@@ -1,5 +1,53 @@
 """Project live chart ranges without changing pivot rows or slicer membership."""
+from decimal import Decimal, ROUND_HALF_UP
+
 from .kobo_excel_ranges import excel_cell,excel_range
+from .kobo_excel_percentages import percent_format
+
+
+def ranked_chart_colors(result, rows, palette, metric, overrides):
+    from .kobo import CHART_PALETTES
+
+    ramp = CHART_PALETTES[palette]
+    decimals = Decimal(1).scaleb(-result.get('percentageDecimals', 0))
+    if metric == 'percent':
+        values = [Decimal(str(row.get('displayPercent', row.get('percent')) or 0)).quantize(decimals, rounding=ROUND_HALF_UP)
+                  for row in rows]
+    else:
+        field = 'value' if result.get('measure') else 'count'
+        values = [row.get(field) or 0 for row in rows]
+    ranks = sorted(set(values), reverse=True)
+    last_rank = max(1, len(ranks) - 1)
+    shades = {value: ramp[(2 * rank * (len(ramp) - 1) + last_rank) // (2 * last_rank)]
+              for rank, value in enumerate(ranks)}
+    return [overrides.get(row['id'], shades[value]) for row, value in zip(rows, values)]
+
+
+def apply_ranked_chart_colors(chart_object, result, visible, settings, metrics):
+    from .kobo import VALUE_RANKED_BLUE_PALETTES
+    from .kobo_excel import _rgb
+
+    kind = result['chart']
+    if (chart_object is None or settings.palette not in VALUE_RANKED_BLUE_PALETTES
+            or result['breakdowns'] or kind in {'line', 'heatmap'}):
+        return
+    projection = result.get('chartProjection')
+    rows = [row for row in (projection or result)['rows'] if row['id'] != '__blank__']
+    visible_by_id = {row['id']: row for row in (projection or visible or result)['rows']}
+    rank_rows = [visible_by_id.get(row['id'], {'id': row['id']}) for row in rows]
+    all_bars = settings.allBarsColor if kind in {'bar', 'column', 'histogram'} else None
+    chart = chart_object.Chart
+    for index in range(1, chart.SeriesCollection().Count + 1):
+        colors = ranked_chart_colors(result, rank_rows, settings.palette, metrics[(index - 1) % len(metrics)], settings.colors)
+        series = chart.SeriesCollection(index)
+        points = series.Points()
+        for point, color in enumerate(colors[:points.Count], 1):
+            series.Points(point).Format.Fill.ForeColor.RGB = _rgb(all_bars or color)
+
+
+def round_chart_percent(expression, decimals, unavailable='"-"'):
+    # Excel stores percentages as fractions, so 1% needs two decimal places.
+    return f'IFERROR(ROUND({expression},{decimals + 2}),{unavailable})'
 
 
 def numeric_sum(expressions):
@@ -25,16 +73,20 @@ def projected_cell(result,answer,column,metric):
 def measured_heatmap(report,result,area,footer):
     """A separate projected matrix keeps the complete measured pivot untouched."""
     from .kobo_excel_layout import excel_literal
-    from .kobo_excel_percentages import percent_format
     columns=result.get('_excelBreakdowns',result['breakdowns'])
-    answers=result['chartProjection']['rows']
+    projection = result.get('chartProjection')
+    answers = projection['rows'] if projection else result['rows']
     first=area.Column+area.Columns.Count+2;top=area.Row
     metric=result.get('appearance',{}).get('metric','count') if result['measure']['operation']=='sum' else 'count'
-    excel_cell(report,top,first).Value=f"Heatmap - Top {result['chartProjection']['topNShown']} of {result['chartProjection']['topNTotal']}"
+    excel_cell(report,top,first).Value=f"Heatmap - Top {projection['topNShown']} of {projection['topNTotal']}" if projection else 'Heatmap - %'
     for index,column in enumerate(columns,first+1):excel_cell(report,top+2,index).Value=column['label']
     for offset,answer in enumerate(answers,top+3):
         excel_cell(report,offset,first).Formula='='+excel_literal(answer['label'])
-        for index,column in enumerate(columns,first+1):excel_cell(report,offset,index).Formula2='='+projected_cell(result,answer['id'],column['id'],metric)
+        for index,column in enumerate(columns,first+1):
+            expression = projected_cell(result, answer['id'], column['id'], metric)
+            if metric == 'percent':
+                expression = round_chart_percent(expression, result.get('percentageDecimals', 0))
+            excel_cell(report,offset,index).Formula2='='+expression
     if answers and columns:
         matrix=excel_range(report,top+3,first+1,top+2+len(answers),first+len(columns))
         matrix.FormatConditions.AddColorScale(3)
@@ -59,6 +111,30 @@ def series_arguments(formula):
         index+=1
     parts.append(text[start:])
     return parts
+
+
+def round_excel_chart_percentages(book, chart_object, result, metrics, support_sheet):
+    if chart_object is None or 'percent' not in metrics or not (result.get('_displayCells') or result.get('trend')):
+        return
+    chart = chart_object.Chart
+    helper = support_sheet(book, '_Kobo chart percentages')
+    first = helper.UsedRange.Row + helper.UsedRange.Rows.Count + 2
+    decimals = result.get('percentageDecimals', 0)
+    for index in range(1, chart.SeriesCollection().Count + 1):
+        if metrics[(index - 1) % len(metrics)] != 'percent':
+            continue
+        series = chart.SeriesCollection(index)
+        count = series.Points().Count
+        if not count:
+            continue
+        source = series_arguments(str(series.Formula))[2]
+        target = excel_range(helper, first, index, first + count - 1, index)
+        target.Formula2 = tuple(('=' + round_chart_percent(f'INDEX({source},{point})', decimals, 'NA()'),)
+                                for point in range(1, count + 1))
+        series.Values = target
+        if series.HasDataLabels:
+            series.DataLabels().NumberFormat = percent_format(decimals)
+    chart.PlotVisibleOnly = False
 
 
 def project_excel_chart(book,chart_object,result,support_sheet):

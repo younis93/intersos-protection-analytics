@@ -35,6 +35,17 @@ describe('transformStudioResult',()=>{
     expect(view.cells.find(cell=>cell.row==='Other'&&cell.column==='Closed')?.count).toBe(0);
   });
 
+  it('keeps a source category named Other separate from the grouped remainder',()=>{
+    const expanded={...result,total:35,cells:[...result.cells,
+      {row:'Other',column:'Open',count:9,percent:0},
+      {row:'Delta',column:'Open',count:4,percent:0},
+      {row:'Echo',column:'Open',count:1,percent:0},
+    ]};
+    const view=transformStudioResult(expanded,options({topN:5,sort:'value-desc'}));
+    expect(view.cells.find(cell=>cell.row==='Other'&&cell.column==='Open')?.count).toBe(9);
+    expect(view.cells.find(cell=>cell.row==='Other (grouped)'&&cell.column==='Open')?.count).toBe(1);
+  });
+
   it('calculates total, series, and row percentages',()=>{
     expect(transformStudioResult(result,options({valueMode:'percent-total'})).cells.find(cell=>cell.row==='Alpha'&&cell.column==='Closed')?.value).toBeCloseTo(38.095);
     expect(transformStudioResult(result,options({valueMode:'percent-series'})).cells.find(cell=>cell.row==='Alpha'&&cell.column==='Closed')?.value).toBeCloseTo(72.727);

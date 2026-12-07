@@ -8,7 +8,7 @@ from pathlib import Path
 
 version, repository, installer_name, output_name = sys.argv[1:5]
 installer = Path(installer_name)
-notes_path = Path(__file__).resolve().parents[1] / "RELEASE_NOTES.md"
+notes_path = Path(sys.argv[5]) if len(sys.argv) > 5 else Path(__file__).resolve().parents[1] / "RELEASE_NOTES.md"
 notes = "\n".join(line.replace("**", "") for line in notes_path.read_text(encoding="utf-8").splitlines()
                   if not line.startswith("#")).strip()
 if not notes:

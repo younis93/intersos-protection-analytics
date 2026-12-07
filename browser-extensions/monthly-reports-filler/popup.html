@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Monthly Reports Filler</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="feedback.css">
+  <script src="feedback.js" defer></script>
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Monthly Reports Filler</h1>
+      <p>Click the first field in Monthly Reports, then paste the figures copied from Activity Info.</p>
+    </header>
+    <div class="paste-card">
+      <label for="values">Copied indicator figures</label>
+      <textarea id="values" rows="3" placeholder="Paste with Ctrl+V" spellcheck="false" autofocus></textarea>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <dl class="record-info" hidden>
+      <div><dt>Copied month</dt><dd id="record-month"></dd></div>
+      <div><dt>Copied indicator</dt><dd id="record-indicator"></dd></div>
+    </dl>
+    <div class="preview-list" id="breakdown" hidden>
+      <table>
+        <caption>Copied figures by sex and age</caption>
+        <thead>
+          <tr><th scope="col">Sex</th><th scope="col">0–4</th><th scope="col">5–11</th><th scope="col">12–17</th><th scope="col">18–59</th><th scope="col">60+</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Male</th><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><th scope="row">Female</th><td></td><td></td><td></td><td></td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <dl class="record-info" id="single-value" hidden>
+      <div><dt>Indicator value</dt><dd></dd></div>
+    </dl>
+    <div class="actions">
+      <button id="fill" type="button" disabled>Check and paste values</button>
+    </div>
+  </main>
+</body>
+</html>

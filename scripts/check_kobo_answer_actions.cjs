@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {chromium}=require('C:/Users/youni/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
-const out='output/kobo-answer-actions';fs.mkdirSync(out,{recursive:true});
+const out=process.env.KOBO_TEST_OUTPUT||'output/kobo-answer-actions';fs.mkdirSync(out,{recursive:true});
 (async()=>{const browser=await chromium.launch({executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',headless:true});try{
  for(const theme of process.env.ANSWER_ACTION_SMOKE?['glass-light']:['glass-light','glass-dark'])for(const width of process.env.ANSWER_ACTION_SMOKE?[390]:[1440,390])for(const language of process.env.ANSWER_ACTION_SMOKE?['en']:['en','ar']){
   const page=await browser.newPage({viewport:{width,height:1000}});page.setDefaultTimeout(12000);const errors=[];page.on('pageerror',error=>errors.push(String(error)));
@@ -18,7 +18,8 @@ const out='output/kobo-answer-actions';fs.mkdirSync(out,{recursive:true});
    else if(path.endsWith('/export-recovery'))response=[];
    await route.fulfill({json:response});
   });
-  await page.goto('http://127.0.0.1:5298/#/kobo/actions');
+  const base=process.env.KOBO_TEST_URL||'http://127.0.0.1:5298';
+  await page.goto(`${base}/#/kobo/actions`);
   const pivot=page.locator('.kobo-pivot-table').first(),buttons=pivot.locator('.kobo-answer-menu-trigger');await buttons.first().waitFor();
   assert.equal(await buttons.count(),7);assert.equal(await pivot.locator('tfoot .kobo-answer-menu-trigger').count(),0);
   assert.equal(await pivot.locator('.kobo-answer-edit-shortcut').count(),0);
@@ -35,8 +36,8 @@ const out='output/kobo-answer-actions';fs.mkdirSync(out,{recursive:true});
   await menu.screenshot({path:`${out}/menu-${theme}-${width}-${language}.png`});
   await page.keyboard.press('Escape');assert(await first.evaluate(e=>e===document.activeElement));assert.equal(await page.getByRole('menu').count(),0);
   await first.press('ArrowDown');await page.keyboard.press('Tab');await page.getByRole('menu').waitFor({state:'detached'});await first.press('ArrowDown');await page.getByRole('menuitem',{name:'Rename answer',exact:true}).click();
-  const manager=page.getByRole('dialog',{name:'Manage answers',exact:true});const input=manager.getByRole('textbox',{name:'New answer label',exact:true});await input.waitFor();assert.equal(await input.inputValue(),labels[0]);assert(await input.evaluate(e=>e===document.activeElement));
-  await manager.getByRole('button',{name:'Cancel',exact:true}).click();assert(await first.evaluate(e=>e===document.activeElement));
+  const manager=page.getByRole('dialog',{name:'Manage answers',exact:true});const input=pivot.getByRole('textbox',{name:'New answer label',exact:true});await input.waitFor();assert.equal(await manager.count(),0);assert.equal(await input.inputValue(),labels[0]);assert(await input.evaluate(e=>e===document.activeElement));
+  await input.press('Escape');assert(await first.evaluate(e=>e===document.activeElement));
   await first.scrollIntoViewIfNeeded();await first.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await first.click();await page.getByRole('menuitem',{name:'Manage answers',exact:true}).click();await manager.waitFor();assert.equal(await input.count(),0);assert.equal(await manager.getByRole('checkbox').count(),0);await manager.getByRole('button',{name:'Cancel',exact:true}).click();
   // Right-click uses the same menu. Menu placement stays inside the viewport.
   await pivot.locator('.kobo-answer-label').first().click({button:'right'});await menu.waitFor();const rect=await menu.boundingBox();assert(rect.x>=0&&rect.y>=0&&rect.x+rect.width<=width&&rect.y+rect.height<=1000);
@@ -44,7 +45,7 @@ const out='output/kobo-answer-actions';fs.mkdirSync(out,{recursive:true});
   // Blank answers offer general management, without a misleading rename action.
   await pivot.getByRole('button',{name:'Answer options: No response',exact:true}).click();assert.equal(await page.getByRole('menuitem',{name:'Rename answer',exact:true}).count(),0);assert.equal(await page.getByRole('menuitem',{name:'Manage answers',exact:true}).count(),1);await page.keyboard.press('Escape');
   await first.click();await menu.getByRole('menuitem',{name:'Hide answer',exact:true}).click();await pivot.getByRole('button',{name:`Answer options: ${labels[0]}`,exact:true}).waitFor({state:'detached'});
-  await buttons.first().click();await page.getByRole('menuitem',{name:'Unhide all answers',exact:true}).click();await pivot.getByRole('button',{name:`Answer options: ${labels[0]}`,exact:true}).waitFor();
+  await buttons.first().click();await page.getByRole('menuitem',{name:'Unhide all answers',exact:true}).click();await page.locator('.kobo-hidden-manager button.primary').click();await pivot.getByRole('button',{name:`Answer options: ${labels[0]}`,exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.__copies.length),0);assert.equal(await pivot.locator('.kobo-selection-summary').count(),0);
   // Clicking outside, scrolling, and resizing dismiss the menu.
   await buttons.first().click();await page.getByRole('heading',{name:'Answer actions',exact:true}).click();assert.equal(await page.getByRole('menu').count(),0);

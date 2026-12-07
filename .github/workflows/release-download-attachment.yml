@@ -1,0 +1,70 @@
+name: Release Download Attachment
+
+on:
+  push:
+    tags: ["download-attachment-v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-attachment-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      RELEASE_REPOSITORY: younis93/download-attachment-releases
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r backend/requirements-dev.txt pyinstaller==6.21.0
+          if ($LASTEXITCODE -ne 0) { throw "Python dependencies failed." }
+          npm ci --prefix frontend
+          if ($LASTEXITCODE -ne 0) { throw "Frontend dependencies failed." }
+          choco install innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+      - name: Test download and update behavior
+        run: python -m pytest backend/test_legal_downloads.py backend/test_legal_attachment_compression.py backend/test_updater.py backend/test_download_attachment_launcher.py
+      - name: Package signed installer
+        shell: pwsh
+        env:
+          SIGNING_CERTIFICATE_BASE64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+          SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:SIGNING_CERTIFICATE_BASE64 -or -not $env:SIGNING_CERTIFICATE_PASSWORD) { throw "Official releases require signing secrets." }
+          if ($env:GITHUB_REF_NAME -notmatch '^download-attachment-v(\d+\.\d+\.\d+)$') { throw "Invalid standalone release tag." }
+          $Version = $Matches[1]
+          "STANDALONE_VERSION=$Version" >> $env:GITHUB_ENV
+          $Pfx = Join-Path $env:RUNNER_TEMP 'download-attachment-signing.pfx'
+          try {
+              [IO.File]::WriteAllBytes($Pfx, [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_BASE64))
+              ./scripts/package_download_attachment.ps1 -Version $Version -SigningCertificate $Pfx
+          } finally {
+              Remove-Item -LiteralPath $Pfx -Force -ErrorAction SilentlyContinue
+          }
+      - name: Publish to the standalone update feed
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.DOWNLOAD_ATTACHMENT_RELEASE_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "Configure the standalone release publishing token." }
+          $Folder = 'release/download-attachment'
+          $Installer = "$Folder/Download-Attachment-Setup-$env:STANDALONE_VERSION.exe"
+          python scripts/generate_update_manifest.py "$env:STANDALONE_VERSION" "$env:RELEASE_REPOSITORY" "$Installer" "$Folder/update.json" DOWNLOAD_ATTACHMENT_RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate the standalone update manifest." }
+          gh release create "v$env:STANDALONE_VERSION" "$Installer" "$Folder/update.json" --repo "$env:RELEASE_REPOSITORY" --draft --title "Download Attachment $env:STANDALONE_VERSION" --notes-file DOWNLOAD_ATTACHMENT_RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload the standalone release." }
+          gh release edit "v$env:STANDALONE_VERSION" --repo "$env:RELEASE_REPOSITORY" --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "The standalone release was uploaded as a draft but could not be published." }

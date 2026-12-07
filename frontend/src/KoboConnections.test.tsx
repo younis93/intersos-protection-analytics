@@ -11,9 +11,19 @@ it('keeps connection information compact and does not render a permanent panel',
  const html=renderToStaticMarkup(<KoboConnections result={result} project={project} language="en"/>);
  expect(html).toContain('Connected · 1 question · Edit');expect(html).toContain('aria-haspopup="dialog"');expect(html).not.toContain('<dialog');
 });
-it('explains the selected base and hidden-answer behavior in both languages',()=>{
+it('explains the selected base in both languages and shows the hidden-answer action in the compact summary',()=>{
  const html=renderToStaticMarkup(<KoboBasisSummary result={result} language="en"/>);
- expect(html).toContain('100');expect(html).toContain('Main');expect(html).toContain('Adjusted follow-up base');
+ expect(html).toContain('100');expect(html).toContain('Main');expect(html).toContain('Parent respondents');
+ const compact=renderToStaticMarkup(<KoboBasisSummary compact result={result} language="en" hiddenAnswersAction={<button type="button" aria-haspopup="dialog">1 answer hidden</button>}/>);
+ expect(compact).toContain('<strong>100</strong> respondents in the percentage base');
+ expect(compact).toContain('</span><button type="button" aria-haspopup="dialog">1 answer hidden</button>');
+ expect(compact).toContain('Based on <bdi>Main</bdi>');
+ expect(compact).toContain('Linked question’s respondents');
+ expect(compact).toContain('Hidden answers included');
+ const repeat={...result,respondentBasis:{...result.respondentBasis!,repeatEntries:true}};
+ expect(renderToStaticMarkup(<KoboBasisSummary compact result={repeat} language="en"/>)).toContain('entries in the percentage base');
+ const followUp={...result,respondentBasis:{...result.respondentBasis!,kind:'question' as const,denominator:5}};
+ expect(renderToStaticMarkup(<KoboBasisSummary result={followUp} language="en"/>)).toContain('Follow-up respondents');
  expect(renderToStaticMarkup(<KoboBasisSummary result={result} language="ar"/>)).toContain('dir="rtl"');
  const invalid={...result,respondentBasis:{...result.respondentBasis!,issue:'missing-parent',denominator:null}};
  expect(renderToStaticMarkup(<KoboBasisSummary result={invalid} language="en"/>)).toContain('Percentage base unavailable');
@@ -29,7 +39,7 @@ it('describes an ignored connection using the question’s own respondent base',
 it('offers explicit parent selection while preserving an unavailable selection for repair',()=>{
  const value={percentageBase:'parent',percentageParent:'removed'} as KoboQuestionSettings;
  const html=renderToStaticMarkup(<KoboConnectionControls result={result} project={project} value={value} language="en" onChange={()=>{}}/>);
- expect(html).toContain('Question connection');expect(html).toContain('Review this question');expect(html).toContain('Original base question');
+ expect(html).toContain('Question connection');expect(html).toContain('Review this question');expect(html).toContain('Linked question to use');
  expect(renderToStaticMarkup(<KoboConnectionControls result={result} project={project} value={value} language="ar" onChange={()=>{}}/>)).toContain('ارتباط السؤال');
 });
 
@@ -94,8 +104,21 @@ it('places View conditions before Edit connection and outside the condition summ
 
 it('reserves parent percentage controls for legacy basis while keeping connection editing',()=>{
  const html=renderToStaticMarkup(<KoboConnectionControls result={result} project={project} value={{percentageMode:'grand-total'} as KoboQuestionSettings} language="en" onChange={()=>{}}/>);
- expect(html).not.toContain('Original base question');
+ expect(html).not.toContain('Linked question to use');
  expect(html).toContain('Question connection');
+});
+
+it('shows the selected answer scope alongside the parent respondent base',()=>{
+ const value={percentageMode:'legacy-respondents',connectedPercentageMode:'keep-original',connectedAnswerScope:'visible'} as const;
+ const html=renderToStaticMarkup(<KoboConnectionControls result={result} project={project} value={value as KoboQuestionSettings} language="en" onChange={()=>{}}/>);
+ expect(html).toContain('How hidden answers affect percentages');
+ expect(html).toMatch(/aria-pressed="true"[^>]*>Exclude hidden answers from the calculation</);
+ expect(html).toContain('People who answered the linked question still count if they had no eligible follow-up answer.');
+ expect(html).not.toContain('Someone who selected both');
+ const multiple=renderToStaticMarkup(<KoboConnectionControls result={{...result,kind:'multiple'}} project={project} value={value as KoboQuestionSettings} language="en" onChange={()=>{}}/>);
+ const hintId=multiple.match(/aria-describedby="([^"]+)"[^>]*>Exclude hidden answers from the calculation/)?.[1];
+ expect(hintId).toBeTruthy();
+ expect(multiple).toContain(`id="${hintId}" class="kobo-answer-scope-hint">Someone who selected both a visible and a hidden answer still counts.`);
 });
 
 
@@ -107,9 +130,9 @@ it('shows respondent switches only for active connections or hidden answers',()=
  expect(showRespondentPercentageControls(plain,{...settings,hiddenAnswers:['a']})).toBe(true);
  const ignored={...result,connections:{...result.connections!,effectiveTree:null,conditions:result.connections!.conditions.map(c=>({...c,status:'ignored'}))}};
  expect(showRespondentPercentageControls(ignored,settings)).toBe(false);
- for(const percentageMode of ['grand-total','row-total','column-total','breakdown-group'] as const){
+ for(const percentageMode of ['grand-total','row-total','column-total','breakdown-group','visible-selections'] as const){
   expect(showRespondentPercentageControls({...result,percentageMode},settings)).toBe(false);
-  expect(showRespondentPercentageControls({...result,percentageMode},{...settings,hiddenAnswers:['a']})).toBe(true);
+  expect(showRespondentPercentageControls({...result,percentageMode},{...settings,hiddenAnswers:['a']})).toBe(false);
   const html=renderToStaticMarkup(<KoboConnectionControls result={result} project={project} value={{...settings,percentageMode}} language="en" onChange={()=>{}}/>);
   expect(html).not.toContain('kobo-answer-percentage-buttons');
  }
@@ -118,9 +141,10 @@ it('shows respondent switches only for active connections or hidden answers',()=
   expect(html).not.toContain('kobo-answer-percentage-buttons');
  }
  const hidden=renderToStaticMarkup(<KoboConnectionControls result={plain} project={project} value={{...settings,hiddenAnswers:['a']}} language="en" onChange={()=>{}}/>);
- expect(hidden).toContain('Visible respondents');
- expect(hidden).toContain('All respondents');
- expect(hidden).not.toContain('Original base question');
+ expect(hidden).toContain('How hidden answers affect percentages');
+ expect(hidden).toMatch(/aria-pressed="true"[^>]*>Exclude hidden answers from the calculation</);
+ expect(hidden).toContain('Include hidden answers in the calculation');
+ expect(hidden).not.toContain('Linked question to use');
 });
 
 
@@ -135,6 +159,7 @@ it('selecting % of Respondents alone does not reveal respondent switches',()=>{
    }
  expect(showRespondentPercentageControls(result,settings)).toBe(true);
  const connected=renderToStaticMarkup(<KoboConnectionControls section="percentages" result={result} project={project} value={settings} language="en" onChange={()=>{}}/>);
- expect(connected).toContain('Follow-up respondents');
- expect(connected).toContain('Parent respondents');
+ expect(connected).toContain('Who counts toward the percentage?');
+ expect(connected).toContain('People who answered this question');
+ expect(connected).toContain('People who answered the linked question');
 });

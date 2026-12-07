@@ -86,9 +86,8 @@ const themes=['glass-light','glass-dark','unhcr','multicolor','executive','fores
   assert(await settings().evaluate(el=>el===document.activeElement&&!el.parentElement.open));
   await page.keyboard.press('Escape');assert.equal(await mode(),'auto');
   assert.equal(await page.locator('.welcome-content').evaluate(el=>el.inert),false);
-  await settings().click();
   const scoreBeforeResume=Number(await page.locator('.halloween-score strong').innerText());
-  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  await page.getByRole('button',{name:'Resume Manual',exact:true}).click();
   assert.equal(await mode(),'manual');
   assert(Number(await page.locator('.halloween-score strong').innerText())>=scoreBeforeResume,'Resume reset score');
   assert(await settings().evaluate(el=>!el.parentElement.open));
@@ -133,7 +132,7 @@ const themes=['glass-light','glass-dark','unhcr','multicolor','executive','fores
   assert.equal(await page.locator('.halloween-score strong').innerText(),hiddenScore);
   await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))});
   await page.waitForFunction(()=>document.querySelector('.halloween-dock').dataset.paused==='false');
-  await page.keyboard.press('Escape');assert.equal(await mode(),'auto');await settings().click();await page.getByRole('button',{name:'Resume',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');assert.equal(await mode(),'auto');await settings().click();await page.getByRole('button',{name:'Resume Manual',exact:true}).waitFor();await page.keyboard.press('Escape');
   await page.waitForFunction(()=>Number(document.querySelector('.halloween-score strong').firstChild.textContent)>0,{},{timeout:12000});
   for(let i=0;i<5;i++){await disable();await enable();assert.equal(await page.locator('.halloween-canvas').count(),1)}
   await page.getByRole('link',{name:/Custom Analysis/}).click();
@@ -146,10 +145,18 @@ const themes=['glass-light','glass-dark','unhcr','multicolor','executive','fores
   // A real manual run can end in defeat, stays locked, and restarts safely.
   await page.emulateMedia({reducedMotion:'no-preference'});await load('glass-dark',900);await enable();
   assert.equal(await page.getByText('Midnight Ghost Hunt',{exact:true}).count(),0);
-  await settings().click();await page.getByRole('button',{name:'Play',exact:true}).click();
+  const playManual=page.getByRole('button',{name:'Play Manual',exact:true});
+  const auto=page.getByRole('button',{name:'Auto',exact:true});
+  assert(await settings().evaluate(el=>!el.parentElement.open));
+  assert.equal(await auto.getAttribute('aria-pressed'),'true');
+  await playManual.click();
+  assert.equal(await playManual.getAttribute('aria-pressed'),'true');
+  await auto.click();
+  assert.equal(await mode(),'auto');
+  await page.getByRole('button',{name:'Resume Manual',exact:true}).click();
   assert(await settings().evaluate(el=>!el.parentElement.open));
   await page.getByRole('status',{name:'Health: 2 of 3 hearts'}).waitFor({timeout:45000});
-  await page.keyboard.press('Escape');await settings().click();await page.getByRole('button',{name:'Resume',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');await settings().click();await page.getByRole('button',{name:'Resume Manual',exact:true}).waitFor();await page.keyboard.press('Escape');
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
   await page.waitForFunction(()=>document.querySelector('.halloween-dock').dataset.paused==='true');
   await page.getByRole('button',{name:'Control the pumpkin mage'}).click();
@@ -173,7 +180,7 @@ const themes=['glass-light','glass-dark','unhcr','multicolor','executive','fores
   await mobile.setViewportSize({width:320,height:360});
   const mobileGear=mobile.getByLabel('Halloween settings');
   await mobileGear.click();
-  assert.equal(await mobile.getByRole('button',{name:'Play',exact:true}).isVisible(),false);
+  assert.equal(await mobile.getByRole('button',{name:'Play Manual',exact:true}).isVisible(),false);
   const mobileMenu=await mobile.locator('.halloween-settings-panel').boundingBox();
   const homeActions=await mobile.locator('.welcome-home-actions').boundingBox();
   assert(mobileMenu.x>=0&&mobileMenu.x+mobileMenu.width<=320&&mobileMenu.y>=homeActions.y+homeActions.height);

@@ -21,7 +21,7 @@ const url=process.env.APP_URL||'http://127.0.0.1:5190/',output=path.resolve(__di
   await p.setViewportSize({width:1280,height:800});assert.equal((await p.locator('.halloween-transition').boundingBox()).width,1280);
   await p.locator('.is-halloween').waitFor();await p.screenshot({path:path.join(output,'burn-reveal.png')});await settled(p);
   assert.equal(await p.locator('.halloween-graveyard').count(),1);
-  await p.getByRole('button',{name:'Play',exact:true}).click();
+  await p.getByRole('button',{name:'Play Manual',exact:true}).click();
   const style=await p.locator('.halloween-mage-control').evaluate(el=>{const s=getComputedStyle(el);return {radius:s.borderRadius,outline:s.outlineStyle,background:s.backgroundColor}});
   assert.deepEqual(style,{radius:'0px',outline:'none',background:'rgba(0, 0, 0, 0)'});
   await p.getByRole('button',{name:'Turn off Halloween mode'}).click();await p.waitForTimeout(300);assert.equal(await p.locator('.is-halloween').count(),1);

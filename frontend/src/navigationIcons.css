@@ -23,6 +23,7 @@
 .nav-part-sweep{animation-name:nav-part-sweep}
 .nav-part-signal{animation-name:nav-part-signal;animation-timing-function:ease-out}
 .nav-part-double-signal{animation-name:nav-part-double-signal;animation-timing-function:ease-out}
+.nav-part-download-drop{animation-name:nav-part-download-drop;animation-timing-function:cubic-bezier(.35,0,.2,1)}
 @keyframes nav-part-assemble{from{transform:translate3d(0,1px,0) scale(.7);opacity:.25}to{transform:translate3d(0,0,0) scale(1);opacity:1}}
 @keyframes nav-part-rise{from{transform:translate3d(0,2px,0);opacity:.4}to{transform:translate3d(0,0,0);opacity:1}}
 @keyframes nav-part-settle{from{transform:translate3d(0,-1px,0);opacity:.65}to{transform:translate3d(0,0,0);opacity:1}}
@@ -41,4 +42,8 @@
 @keyframes nav-part-sweep{0%{transform:translate3d(-1px,1px,0) rotate(-3deg)}60%{transform:translate3d(1px,-.5px,0) rotate(2deg)}100%{transform:translate3d(0,0,0) rotate(0)}}
 @keyframes nav-part-signal{0%{transform:translate3d(0,0,0) scale(1);opacity:0}20%{opacity:.3}80%{transform:translate3d(3px,0,0) scale(1.1);opacity:0}100%{transform:translate3d(0,0,0) scale(1);opacity:0}}
 @keyframes nav-part-double-signal{0%,45%,100%{transform:translate3d(0,0,0) scale(1);opacity:0}15%,60%{opacity:.3}40%,90%{transform:translate3d(3px,0,0) scale(1.1);opacity:0}}
+@keyframes nav-part-download-drop{
+  from{transform:translate3d(0,-9%,0);opacity:.7}
+  to{transform:translate3d(0,0,0);opacity:1}
+}
 @media(prefers-reduced-motion:reduce){.legal-nav-icon-part{animation:none!important;transform:none!important;will-change:auto}}

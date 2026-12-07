@@ -383,7 +383,7 @@ export function TrendCard({
   );
 }
 
-export function ExportButtons({ graph, title }: { graph: any; title: string }) {
+export function ExportButtons({ graph, title, preserveAppearance = false }: { graph: any; title: string; preserveAppearance?: boolean }) {
   const [busy, setBusy] = useState(false),
     [done, setDone] = useState("");
   const run = async (format: "png" | "pdf") => {
@@ -392,7 +392,7 @@ export function ExportButtons({ graph, title }: { graph: any; title: string }) {
     setDone("");
     try {
       const {exportChart} = await import("./chartExport");
-      await exportChart(graph, title, format);
+      await exportChart(graph, title, format, preserveAppearance);
       setDone(format.toUpperCase());
       setTimeout(() => setDone(""), 1800);
     } catch {

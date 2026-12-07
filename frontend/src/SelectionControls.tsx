@@ -20,10 +20,10 @@ export function ExcelDownloadButton({onClick,children="Excel",className="primary
 }
 
 export // The top layer escapes clipping without losing each page's inherited menu styles.
-function useDropdownPosition(open: boolean, close: () => void) {
+function useDropdownPosition(open: boolean, close: () => void, triggerSelector = ".app-select-trigger") {
   const root = useRef<HTMLDivElement>(null), menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const node = menu.current, trigger = root.current?.querySelector<HTMLElement>(".app-select-trigger");
+    const node = menu.current, trigger = root.current?.querySelector<HTMLElement>(triggerSelector);
     if (!open || !node || !trigger) return;
     node.showPopover();
     const position = () => {
@@ -31,7 +31,9 @@ function useDropdownPosition(open: boolean, close: () => void) {
       const x = viewport?.offsetLeft || 0, y = viewport?.offsetTop || 0;
       const width = viewport?.width || window.innerWidth, height = viewport?.height || window.innerHeight;
       const rect = trigger.getBoundingClientRect(), gap = 8, edge = 12;
-      const menuWidth = Math.min(Math.max(rect.width, node.classList.contains("checkbox-multi-menu") ? 290 : 220), width - edge * 2);
+      const preferredWidth = Number.parseFloat(getComputedStyle(node).getPropertyValue("--select-menu-min-width"));
+      const defaultWidth = node.classList.contains("checkbox-multi-menu") ? 290 : 220;
+      const menuWidth = Math.min(Math.max(rect.width, preferredWidth || defaultWidth), width - edge * 2);
       const below = Math.max(0, y + height - edge - rect.bottom - gap);
       const above = Math.max(0, rect.top - y - edge - gap);
       const upwards = below < Math.min(node.scrollHeight, 320) && above > below;
@@ -75,7 +77,7 @@ function useDropdownPosition(open: boolean, close: () => void) {
       observer.disconnect();
       if (node.matches(":popover-open")) node.hidePopover();
     };
-  }, [open]);
+  }, [open, triggerSelector]);
   return {root, menu};
 }
 
@@ -123,6 +125,7 @@ export function AppSelect({
   searchable = false,
   preserveOrder = false,
   decoration,
+  placeholder,
 }: {
   label: string;
   value: string;
@@ -135,6 +138,7 @@ export function AppSelect({
   searchable?: boolean;
   preserveOrder?: boolean;
   decoration?: ReactNode;
+  placeholder?: string;
 }) {
   const [open, setOpen] = useState(false), [search, setSearch] = useState("");
   const {root, menu} = useDropdownPosition(open, () => setOpen(false));
@@ -145,7 +149,7 @@ export function AppSelect({
     const positions=new Map(orderedValues.map((value,index)=>[value,index]));
     return [...options].sort((left,right)=>positions.get(left[0])!-positions.get(right[0])!);
   },[label,options,preserveOrder]);
-  const selected = options.find(([option]) => option === value)?.[1] || value;
+  const selected = options.find(([option]) => option === value)?.[1] || value || placeholder || "";
   const isProjectSelect = /^projects?$/i.test(label.trim());
   const displayCaption = (caption: string) =>
     isProjectSelect ? formatProjectLabel(caption) : caption;
@@ -194,23 +198,24 @@ export function AppSelect({
   );
 }
 
-export function CheckboxMultiSelect({label,values,selected,onChange,hideLabel=false,guidance,preserveOrder=false,allowExclude=true}:{allowExclude?:boolean;preserveOrder?:boolean;label:string;values:string[];selected:string[];onChange:(values:string[])=>void;hideLabel?:boolean;guidance?:string}) {
+export function CheckboxMultiSelect({label,values,selected,onChange,hideLabel=false,guidance,preserveOrder=false,allowExclude=true,formatCaption,showSingleSelection=false}:{allowExclude?:boolean;preserveOrder?:boolean;label:string;values:string[];selected:string[];onChange:(values:string[])=>void;hideLabel?:boolean;guidance?:string;formatCaption?:(value:string)=>string;showSingleSelection?:boolean}) {
   const [open,setOpen]=useState(false),[search,setSearch]=useState("");
   const guidanceId=useId(),menuId=useId();
   const {root,menu}=useDropdownPosition(open,()=>setOpen(false));
   const selectedLabel=label.replace(/ies$/i,"y").replace(/s$/i,"").replace(/\b\w/g,(letter)=>letter.toUpperCase());
   const isProjectFilter=/^projects?$/i.test(label.trim());
   const isProjectLocationFilter=/^project\s+locations?$/i.test(label.trim());
-  const displayItem=(item:string)=>isProjectFilter?formatProjectLabel(item):isProjectLocationFilter?formatProjectLocationLabel(item):item;
+  const displayItem=(item:string)=>formatCaption?formatCaption(item):isProjectFilter?formatProjectLabel(item):isProjectLocationFilter?formatProjectLocationLabel(item):item;
   const ordered=useMemo(()=>preserveOrder?values:sortFilterValues(label,values),[values,label,preserveOrder]);
-  const visible=useMemo(()=>ordered.filter((item)=>displayItem(item).toLowerCase().includes(search.trim().toLowerCase())),[ordered,search,label]);
+  const visible=useMemo(()=>ordered.filter((item)=>displayItem(item).toLowerCase().includes(search.trim().toLowerCase())),[ordered,search,label,formatCaption]);
   useEffect(()=>{const close=(event:MouseEvent)=>{if(root.current&&!root.current.contains(event.target as Node))setOpen(false)};window.addEventListener("mousedown",close);return()=>window.removeEventListener("mousedown",close)},[]);
   const checked=useMemo(()=>checkedFilterValues(selected,values),[selected,values]);
   const checkedSet=useMemo(()=>new Set(checked),[checked]);
-  const caption=selected.length?`${selectedLabel} (${checked.length})`:`All ${label.toLowerCase()}`;
+  const singleCaption=showSingleSelection&&checked.length===1?displayItem(checked[0]):null;
+  const caption=singleCaption??(selected.length?`${selectedLabel} (${checked.length})`:`All ${label.toLowerCase()}`);
   return <div ref={root} onBlur={event=>dropdownBlur(event,()=>setOpen(false))} className={`app-select checkbox-multi-select ${hideLabel?"label-hidden":""} ${open?"open":""} ${selected.length?"has-selection":""}`}>
     {!hideLabel&&<span className="app-select-label">{label}</span>}
-    <button type="button" className="app-select-trigger" aria-label={caption} aria-describedby={open&&guidance?guidanceId:undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?menuId:undefined} onClick={()=>setOpen(value=>!value)} onKeyDown={event=>dropdownTriggerKey(event,()=>setOpen(true))}><span>{caption}</span><ChevronDown/></button>
+    <button type="button" className="app-select-trigger" aria-label={singleCaption?`${label}: ${singleCaption}`:caption} aria-describedby={open&&guidance?guidanceId:undefined} aria-haspopup="dialog" aria-expanded={open} aria-controls={open?menuId:undefined} onClick={()=>setOpen(value=>!value)} onKeyDown={event=>dropdownTriggerKey(event,()=>setOpen(true))}><span>{caption}</span><ChevronDown/></button>
     {open&&<div id={menuId} ref={menu} popover="manual" onKeyDown={dropdownMenuKey} className="app-select-menu checkbox-multi-menu viewport-dropdown" role="dialog" aria-label={`${label} filters`}>
       <label className="multi-select-search"><Search/><input aria-label={`Search ${label.toLowerCase()}`} autoFocus value={search} onChange={event=>setSearch(event.target.value)} placeholder={`Search ${label.toLowerCase()}`}/></label>
       {guidance&&<p id={guidanceId} className="filter-link-guidance">{guidance}</p>}
@@ -240,10 +245,20 @@ export function UnavailableSelections({values,selected,onChange,formatCaption=(v
   return <section className="filter-unavailable" aria-label="Unavailable selections">{unavailable.map(token=><button type="button" key={token} aria-label={`Remove unavailable ${formatCaption(filterValue(token))}`} onClick={()=>onChange(selected.filter(value=>value!==token))}><span>{formatCaption(filterValue(token))}<small>Unavailable</small></span><X/></button>)}</section>;
 }
 
-export function FilterValueList({field="",values,selected,onChange,onReset,formatCaption=(value:string)=>value}:{values:string[];selected:string[];onChange:(values:string[])=>void;onReset?:()=>void;formatCaption?:(value:string)=>string;field?:string}) {
+export function FilterValueList({field="",values,selected,onChange,onReset,formatCaption=(value:string)=>value,searchable=false}:{values:string[];selected:string[];onChange:(values:string[])=>void;onReset?:()=>void;formatCaption?:(value:string)=>string;field?:string;searchable?:boolean}) {
+  const [search,setSearch]=useState("");
   values=useMemo(()=>sortFilterValues(field,values),[field,values]);
   const checked=useMemo(()=>new Set(checkedFilterValues(selected,values)),[selected,values]);
-  return <><UnavailableSelections values={values} selected={selected} onChange={onChange} formatCaption={formatCaption}/>{!values.length&&<p className="filter-empty">No available options</p>}<FilterBulkActions values={values} selected={selected} onChange={onChange}/><div className="filter-group-actions"><button type="button" disabled={!onReset&&!selected.length} onClick={()=>onReset?onReset():onChange([])}>Reset</button></div><VirtualRows items={values} enabled={values.length>60} render={value=><FilterOption values={values} key={value} value={value} caption={formatCaption(value)} selected={selected} checked={checked.has(value)} onChange={onChange}/>}/></>;
+  const query=searchable?search.trim().toLocaleLowerCase():"";
+  const matching=query?values.filter(value=>formatCaption(value).toLocaleLowerCase().includes(query)):values;
+  return <>
+    {searchable&&<label className="app-select-menu-search"><Search aria-hidden="true"/><input aria-label={`Search values for ${field}`} placeholder="Search values" value={search} onChange={event=>setSearch(event.target.value)}/></label>}
+    <UnavailableSelections values={values} selected={selected} onChange={onChange} formatCaption={formatCaption}/>
+    {!matching.length&&<p className="filter-empty">{query?"No matching values":"No available options"}</p>}
+    <FilterBulkActions values={values} matching={matching} searching={Boolean(query)} selected={selected} onChange={onChange}/>
+    <div className="filter-group-actions"><button type="button" disabled={!onReset&&!selected.length} onClick={()=>onReset?onReset():onChange([])}>Reset</button></div>
+    <VirtualRows items={matching} enabled={matching.length>60} resetKey={query} render={value=><FilterOption values={values} key={value} value={value} caption={formatCaption(value)} selected={selected} checked={checked.has(value)} onChange={onChange}/>}/>
+  </>;
 }
 
 export function FilterSelectAllButton({values,matching=false,selected,onChange}:{values:string[];matching?:boolean;selected:string[];onChange:(values:string[])=>void}) {

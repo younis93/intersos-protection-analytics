@@ -95,12 +95,13 @@
   height: 100%;
   object-fit: cover;
   object-position: center bottom;
+  filter: blur(2px);
+  transform: scale(1.02);
 }
 
 .vice-city-backdrop picture::after {
   content: '';
   background: linear-gradient(#e8b4cd38, transparent 25%, transparent 75%, #c5a6e660);
-  backdrop-filter: blur(2px);
   mask-image: linear-gradient(black, transparent 25%, transparent 75%, black);
 }
 
@@ -109,19 +110,6 @@
   background:
     radial-gradient(ellipse at 50% 47%, #0b0b0f8c 0%, transparent 68%),
     linear-gradient(180deg, #0b0b0fb8, #0b0b0f38 58%, #0b0b0f66 87%, #0b0b0fc4);
-}
-
-.welcome-page.is-vice-city .workspace-card {
-  background: var(--panel);
-  border-color: var(--line);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--shadow);
-}
-
-.welcome-page.is-vice-city .workspace-card:is(:hover, :focus-visible) {
-  border-color: var(--vice-highlight-line);
-  box-shadow: var(--shadow), var(--vice-button-glow);
 }
 
 .welcome-page.is-vice-city .workspace-violet {

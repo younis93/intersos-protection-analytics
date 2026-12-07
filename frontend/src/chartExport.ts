@@ -1,3 +1,5 @@
+import {hasColumnTable,readChartTableAxis,tableLegend} from './chartTableAlignment';
+import type {ChartTableModel} from './chartTableModel';
 import {jsPDF} from 'jspdf';
 import 'svg2pdf.js';
 import notoNaskhArabicUrl from '../node_modules/@embedpdf/fonts-arabic/fonts/NotoNaskhArabic-Regular.ttf?url';
@@ -50,32 +52,60 @@ const addBilingualFont=async(pdf:jsPDF,svg:SVGElement)=>{
   });
 };
 
-export async function exportChart(graphDiv:any,title:string,format:'png'|'pdf'){
+async function withExportChart<T>(graphDiv:any,title:string,preserveAppearance:boolean,render:(Plotly:typeof import('./plotlyEngine').default,host:HTMLDivElement,width:number,height:number)=>Promise<T>){
   if(!graphDiv)throw new Error('Chart is not ready for export.');
   const Plotly=(await import('./plotlyEngine')).default;
-  const width=1600,height=960;
+  const width=preserveAppearance?Math.max(1,graphDiv.clientWidth):1600;
+  const height=preserveAppearance?Math.max(1,graphDiv.clientHeight):960;
   const horizontalBars=(graphDiv.data||[]).some((trace:any)=>trace?.type==='bar'&&trace?.orientation==='h');
   const host=document.createElement('div');
   host.style.cssText=`position:fixed;left:-10000px;top:0;width:${width}px;height:${height}px;background:#fff;`;
   document.body.appendChild(host);
-  const layout={...graphDiv.layout,autosize:false,width,height,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',dragmode:false,title:{text:title,x:.04,xanchor:'left',font:{family:'Helvetica, Arial, sans-serif',size:30,color:'#172b3a'}},font:{family:'Helvetica, Arial, sans-serif',size:16,color:'#263746'},margin:{...(graphDiv.layout?.margin||{}),t:105,l:horizontalBars?390:150,r:70,b:130},xaxis:{...(graphDiv.layout?.xaxis||{}),fixedrange:true,gridcolor:'#e5ebef',linecolor:'#9bacb8',tickfont:{color:'#263746'}},yaxis:{...(graphDiv.layout?.yaxis||{}),fixedrange:true,automargin:true,gridcolor:'#e5ebef',linecolor:'#9bacb8',tickfont:{color:'#263746'}},legend:{...(graphDiv.layout?.legend||{}),font:{color:'#263746'}}};
+  const layout=preserveAppearance
+    ?{...graphDiv.layout,autosize:false,width,height,dragmode:false,paper_bgcolor:getComputedStyle(graphDiv).getPropertyValue('--popup-surface').trim()||'#fff'}
+    :{...graphDiv.layout,autosize:false,width,height,paper_bgcolor:'#ffffff',plot_bgcolor:'#ffffff',dragmode:false,title:{text:title,x:.04,xanchor:'left',font:{family:'Helvetica, Arial, sans-serif',size:30,color:'#172b3a'}},font:{family:'Helvetica, Arial, sans-serif',size:16,color:'#263746'},margin:{...(graphDiv.layout?.margin||{}),t:105,l:horizontalBars?390:150,r:70,b:130},xaxis:{...(graphDiv.layout?.xaxis||{}),fixedrange:true,gridcolor:'#e5ebef',linecolor:'#9bacb8',tickfont:{color:'#263746'}},yaxis:{...(graphDiv.layout?.yaxis||{}),fixedrange:true,automargin:true,gridcolor:'#e5ebef',linecolor:'#9bacb8',tickfont:{color:'#263746'}},legend:{...(graphDiv.layout?.legend||{}),font:{color:'#263746'}}};
   try{
     await Plotly.newPlot(host,graphDiv.data,layout,{displayModeBar:false,staticPlot:true,responsive:false});
-    if(format==='png'){
-      const image=await Plotly.toImage(host,{format:'png',width,height,scale:2});
-      saveBlob(await (await fetch(image)).blob(),`${safeName(title)}.png`);
-    }else{
-      const vector=await Plotly.toImage(host,{format:'svg',width,height});
-      const svg=svgFromDataUrl(vector);
-      const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
-      await addBilingualFont(pdf,svg);
-      const pageWidth=pdf.internal.pageSize.getWidth(),pageHeight=pdf.internal.pageSize.getHeight(),margin=10;
-      const ratio=Math.min((pageWidth-margin*2)/width,(pageHeight-margin*2)/height);
-      const outW=width*ratio,outH=height*ratio;
-      await pdf.svg(svg,{x:(pageWidth-outW)/2,y:(pageHeight-outH)/2,width:outW,height:outH});
-      saveBlob(pdf.output('blob'),`${safeName(title)}.pdf`);
-    }
+    return await render(Plotly,host,width,height);
   }finally{Plotly.purge(host);host.remove()}
+}
+
+export function chartPngBlob(graphDiv:any,title:string,preserveAppearance=false,table?:ChartTableModel|null){
+  return withExportChart(graphDiv,title,preserveAppearance,async(Plotly,host,width,height)=>{
+    const image=await Plotly.toImage(host,{format:'png',width,height,scale:2});
+    const url=table?await (await import('./chartTableImage')).appendChartTableImage(image,table,false,hasColumnTable(table,graphDiv.data,graphDiv.layout)?readChartTableAxis(host):null,tableLegend(graphDiv.layout)):image;
+    return (await fetch(url)).blob();
+  });
+}
+
+export async function exportChart(graphDiv:any,title:string,format:'png'|'pdf',preserveAppearance=false,table?:ChartTableModel|null){
+  if(format==='png'){
+    saveBlob(await chartPngBlob(graphDiv,title,preserveAppearance,table),`${safeName(title)}.png`);
+    return;
+  }
+  await withExportChart(graphDiv,title,preserveAppearance,async(Plotly,host,width,height)=>{
+    const vector=await Plotly.toImage(host,{format:'svg',width,height});
+    const svg=svgFromDataUrl(vector);
+    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
+    await addBilingualFont(pdf,svg);
+    const pageWidth=pdf.internal.pageSize.getWidth(),pageHeight=pdf.internal.pageSize.getHeight(),margin=10;
+    const ratio=Math.min((pageWidth-margin*2)/width,(pageHeight-margin*2)/height);
+    const outW=width*ratio,outH=height*ratio;
+    await pdf.svg(svg,{x:(pageWidth-outW)/2,y:(pageHeight-outH)/2,width:outW,height:outH});
+    if(table){
+      const {chartTableCanvas}=await import('./chartTableImage');
+      // Bound the raster per PDF page and repeat headings.
+      for(let start=0;start<table.rows.length;start+=18){
+        const end=Math.min(table.rows.length,start+18);
+        const canvas=chartTableCanvas({...table,rows:table.rows.slice(start,end),totals:end===table.rows.length?table.totals:undefined,
+          shown:table.shown,total:end===table.rows.length?table.total:table.shown},760,false,end===table.rows.length?tableLegend(graphDiv.layout):undefined);
+        pdf.addPage();
+        const scale=Math.min((pageWidth-margin*2)/canvas.width,(pageHeight-margin*2)/canvas.height);
+        pdf.addImage(canvas,'PNG',margin,margin,canvas.width*scale,canvas.height*scale,undefined,'FAST');
+      }
+    }
+    saveBlob(pdf.output('blob'),`${safeName(title)}.pdf`);
+  });
 }
 
 export async function exportSvgChart(svg:SVGSVGElement,title:string,format:'png'|'pdf'){

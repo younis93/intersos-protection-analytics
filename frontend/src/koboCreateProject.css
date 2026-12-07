@@ -3,8 +3,35 @@
 .kobo-create-project:not(.kobo-import-dialog)>header{margin-bottom:12px}
 .kobo-create-project:not(.kobo-import-dialog)>header h2{font-size:21px}
 .kobo-create-project:not(.kobo-import-dialog)>p{margin:0 0 12px}
-.kobo-create-project:not(.kobo-import-dialog)>.kobo-field{gap:6px}
-.kobo-create-project:not(.kobo-import-dialog)>.kobo-field input{padding:9px 12px}
+.kobo-create-project > .kobo-field {
+  gap: 7px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.kobo-create-project > .kobo-field > input {
+  min-height: 44px;
+  padding: 10px 13px;
+  border: 1px solid color-mix(in srgb, var(--muted) 70%, var(--line));
+  background: color-mix(in srgb, var(--blue) 5%, var(--panel-strong));
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.kobo-create-project > .kobo-field > input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.kobo-create-project > .kobo-field > input:hover,
+.kobo-create-project > .kobo-field > input:focus {
+  border-color: var(--blue);
+}
+.kobo-create-project > .kobo-field > input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
 .kobo-create-project:not(.kobo-import-dialog) .kobo-import-grid{gap:14px;margin:14px 0}
 .kobo-create-project:not(.kobo-import-dialog) .kobo-upload-card{gap:11px;padding:15px 16px}
 .kobo-create-project:not(.kobo-import-dialog) .kobo-upload-card-icon{width:36px;height:36px;border-radius:10px}
@@ -25,3 +52,199 @@
 .kobo-create-project .kobo-import-review-button>.kobo-import-read-spinner{animation:kobo-import-read-spin .85s linear infinite}
 @keyframes kobo-import-read-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.kobo-create-project .kobo-import-review-button>.kobo-import-read-spinner{animation:none}}
+
+.kobo-dialog.kobo-create-project.kobo-import-dialog[open] {
+  --mapping-gutter: 24px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 28px);
+  overflow: hidden;
+}
+.kobo-dialog.kobo-create-project.kobo-import-dialog > header {
+  flex: none;
+  align-items: center;
+  padding: 12px var(--mapping-gutter);
+}
+.kobo-create-project.kobo-import-dialog .kobo-mapping-review {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.kobo-create-project.kobo-import-dialog .kobo-mapping-content {
+  min-height: 0;
+  padding: 14px var(--mapping-gutter) 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-mapping-content [tabindex="-1"] {
+  scroll-margin-block: 6px;
+}
+.kobo-dialog.kobo-create-project.kobo-import-dialog .kobo-import-footer {
+  position: static;
+  margin-inline: 0;
+  padding: 10px var(--mapping-gutter);
+}
+.kobo-create-project.kobo-import-dialog .kobo-mapping-review > .kobo-mapping-error {
+  flex: none;
+  max-height: 20dvh;
+  overflow: auto;
+  margin: 0 var(--mapping-gutter) 8px;
+  overflow-wrap: anywhere;
+}
+.kobo-create-project:not(.kobo-import-dialog) .kobo-create-settings:has(.error) {
+  flex-wrap: wrap;
+}
+.kobo-create-project .kobo-create-settings > .error {
+  flex-basis: 100%;
+}
+.kobo-mapping-progress-row:has(.kobo-review-settings) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.kobo-mapping-progress-row:has(.kobo-review-settings) .kobo-import-steps {
+  align-self: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+}
+.kobo-review-settings {
+  min-width: 0;
+}
+.kobo-review-settings[open] {
+  grid-column: 1 / -1;
+}
+.kobo-review-settings > summary {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 7px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  list-style: none;
+}
+.kobo-review-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.kobo-review-settings > summary:hover {
+  border-color: var(--blue);
+}
+.kobo-review-settings > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: -3px 2px 0 4px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.kobo-review-settings[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+.kobo-review-settings > summary svg {
+  width: 16px;
+  height: 16px;
+  color: var(--blue);
+}
+.kobo-review-settings > summary span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.kobo-create-project .kobo-review-settings .kobo-create-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 12px 14px;
+}
+.kobo-review-settings .kobo-upload-card-heading,
+.kobo-review-settings .kobo-upload-card h3 {
+  display: none;
+}
+.kobo-review-settings .kobo-upload-card p,
+.kobo-review-settings .kobo-upload-card-actions {
+  margin: 0;
+}
+.kobo-review-settings .kobo-upload-card-selection,
+.kobo-review-settings .kobo-upload-card .error {
+  grid-column: 1 / -1;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-summary {
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-summary > header {
+  gap: 8px;
+  margin-bottom: 5px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-ready-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-ready-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-summary > header p {
+  display: none;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-file {
+  padding: 4px 0;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-file strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-summary-bottom {
+  flex-direction: row;
+  padding-top: 8px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-file-details {
+  width: auto;
+}
+.kobo-create-project.kobo-import-dialog .kobo-source-file-details > summary {
+  white-space: nowrap;
+}
+.kobo-create-project.kobo-import-dialog .kobo-import-save-hint {
+  display: none;
+}
+.kobo-create-project.kobo-import-dialog .kobo-mapping-workbench {
+  margin-top: 12px;
+}
+.kobo-create-project.kobo-import-dialog .kobo-decision-intro {
+  display: none;
+}
+@media (max-width: 760px) {
+  .kobo-dialog.kobo-create-project.kobo-import-dialog[open] {
+    --mapping-gutter: 14px;
+  }
+  .kobo-mapping-progress-row:has(.kobo-review-settings) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kobo-review-settings > summary {
+    justify-self: start;
+  }
+}
+@media (max-width: 540px) {
+  .kobo-create-project .kobo-review-settings .kobo-create-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

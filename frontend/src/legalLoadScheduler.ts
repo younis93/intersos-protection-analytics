@@ -11,6 +11,7 @@ import {
   getLegalIndicators,
   getLegalIndicatorsMonthly,
   getLegalIntelligence,
+  getLegalOverview,
   getLegalReview,
   getRepresentationCaseLoad,
 } from "./api";
@@ -44,7 +45,7 @@ const reviewRequest = (dataset:string, rule:string, signal:AbortSignal) =>
   getLegalReview(dataset,"",rule,1,{},"",15,dataset==="legalhotlines",Boolean(rule)&&dataset!=="legalhotlines",signal);
 
 function defaultReviewRules(dataset:string, result:LegalReview) {
-  const beneficiaryDefaults=["Possible duplicate name","Possible duplicate contact and name","Invalid contact number","Case without assessment","Invalid age"];
+  const beneficiaryDefaults=["Possible duplicate name","Possible duplicate contact and name","Invalid contact number","Case without assessment","Invalid age","Date of birth matches identification or creation date"];
   const assessmentDeferred=new Set(["Representation while not detained","Detention/immigration inconsistency","Detained beneficiary below 10 years"]);
   const awarenessDeferred=new Set(["Possible duplicate participant name"]);
   if(dataset==="beneficiaries")return beneficiaryDefaults.filter((rule)=>(result.ruleCounts[rule]||0)>0);
@@ -57,10 +58,11 @@ export function taskManifest(metadata:LegalMetadata):PageLoadTask[] {
   const core=hasLegalCore(metadata);
   const has=(name:string)=>Boolean(metadata.availability[name]);
   const main=(id:string,page:string,available:PageLoadTask["available"],run:PageLoadTask["run"]):PageLoadTask=>({id,page,phase:"main",priority:"main-background",available,run});
+  if (metadata.ready === false) return [];
   const secondary=(id:string,page:string,tab:string,available:PageLoadTask["available"],run:PageLoadTask["run"]):PageLoadTask=>({id,page,tab,phase:"secondary",priority:"secondary-background",available,run});
   const analytics=(dataset:string,signal:AbortSignal,request:PageLoadRequest)=>request(()=>getLegalAnalyticsDashboard({dataset,filters:{},search:"",page:1,pageSize:100,sortColumn:"",sortDirection:"asc"},signal));
   const tasks:PageLoadTask[]=[
-    main("overview:main","overview",()=>core,async()=>metadata.overview),
+    main("overview:main","overview",()=>core,(signal,request)=>request(()=>getLegalOverview({projects:[],locations:[],months:[],filters:{}},signal))),
     main("hotline:main","hotline",()=>has("legalhotlines"),async(signal,request)=>Promise.all([
       request(()=>getLegalHotlineDashboard({},signal)),
       request(()=>getLegalExplorer("legalhotlines","",1,{},"","asc",100,signal)),
@@ -142,7 +144,7 @@ export class LegalLoadScheduler {
 
   start(metadata:LegalMetadata,activePage:string){
     this.metadata=metadata;this.sourceTasks=null;this.activePage=activePage;
-    const revision=metadata.revision||"ready";
+    const revision=metadata.ready===false ? 'unloaded' : metadata.revision||"ready";
     if(this.revision===revision&&this.tasks.size){this.promotePage(activePage);return}
     this.revision=revision;this.restart();
   }

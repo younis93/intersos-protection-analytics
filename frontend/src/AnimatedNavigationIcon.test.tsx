@@ -1,7 +1,7 @@
 import {describe,expect,it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {AnimatedNavigationIcon,AnimatedSectionIcon,navigationIconMotions} from './AnimatedNavigationIcon';
-import {Backpack,BarChart3,CheckCheck,Tent} from 'lucide-react';
+import {Backpack,BarChart3,CheckCheck,FolderDown,Tent} from 'lucide-react';
 import type {NavigationIconStyle} from './navigationIconNodes';
 import {nav} from './LegalPlatform';
 
@@ -11,7 +11,7 @@ const outlines=(markup:string)=>Array.from(markup.matchAll(/<(path|rect|circle)\
 
 describe('icon-specific navigation animations',()=>{
   it.each([
-    ['check-check',CheckCheck],['chart-column',BarChart3],['backpack',Backpack],['tent',Tent],
+    ['check-check',CheckCheck],['chart-column',BarChart3],['backpack',Backpack],['tent',Tent],['folder-down',FolderDown],
   ] as const)('preserves the existing %s section icon while animating its own parts',(iconStyle,Icon)=>{
     const markup=renderToStaticMarkup(<AnimatedSectionIcon Icon={Icon} iconStyle={iconStyle as NavigationIconStyle} size={17}/>);
     expect(outlines(markup)).toEqual(outlines(renderToStaticMarkup(<Icon/>)));

@@ -2,12 +2,13 @@
 from .hotline_review import FIELDS as HOTLINE_FIELDS, REQUIRED as HOTLINE_REQUIRED
 
 RULE_FIELDS = {
-    "Beneficiary below 18 with legal counselling": ["Date of Birth", "Type of Service Provided"],
+    "Beneficiary below 15 with legal counselling": ["Date of Birth", "Type of Service Provided"],
     "Possible duplicate name": ["Name (Filter Color Red)"],
     "Possible duplicate contact and name": ["Name (Filter Color Red)", "Contact Number"],
     "Invalid contact number": ["Contact Number"],
     "Case without assessment": ["# total assessments"],
     "Invalid age": ["Age", "Date of Birth"],
+    "Date of birth matches identification or creation date": ["Date of Birth", "Date of Identification", "Created On"],
     "Marital status below 18": ["Marital Status", "Age", "Date of Birth"],
     "Spouse below 18": ["Spouse DoB"],
     "Check Community Type vs Nationality": ["Community Type", "Nationality", "Project"],
