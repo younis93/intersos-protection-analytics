@@ -82,18 +82,22 @@ jobs:
           Remove-Item certificate.pfx -Force
       - name: Generate update manifest
         run: python scripts/generate_update_manifest.py "$env:APP_VERSION" "${{ github.repository }}" "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" "release/update.json"
-      - name: Verify installation and upgrade before publishing
-        if: env.APP_VERSION == '1.0.81'
+      - name: Verify signed package and client startup
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $smokeRoot = Join-Path $env:RUNNER_TEMP 'iraq-installer-check'
-          New-Item -ItemType Directory -Path $smokeRoot -Force | Out-Null
-          gh release download v1.0.80 --repo $env:REPOSITORY_NAME --pattern 'Iraq-Data-Analysis-Setup-1.0.80.exe' --dir $smokeRoot
-          if ($LASTEXITCODE -ne 0) { throw 'Unable to download the previous installer.' }
-          Copy-Item "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe" $smokeRoot
-          ./scripts/verify_installer_upgrade.ps1 -ArtifactRoot $smokeRoot -PreviousVersion '1.0.80' -Version $env:APP_VERSION
+          $manifest = Get-Content release/update.json -Raw | ConvertFrom-Json
+          $installer = Get-Item "release/Iraq-Data-Analysis-Setup-$env:APP_VERSION.exe"
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash
+          if ($manifest.version -ne $env:APP_VERSION -or $manifest.sizeBytes -ne $installer.Length -or $manifest.sha256 -ne $hash) {
+            throw 'The update manifest does not match the signed installer.'
+          }
+          $appPath = (Resolve-Path 'packaging-temp/dist/Iraq Data Analysis/Iraq Data Analysis.exe').Path
+          foreach ($path in @($installer.FullName, $appPath)) {
+            if ((Get-AuthenticodeSignature -LiteralPath $path).SignerCertificate.Thumbprint -ne 'C4F1B12A3BCCC73BEF903FA3796304CF0E67670D') {
+              throw "Unexpected publisher for $path."
+            }
+          }
+          ./scripts/verify_installer_upgrade.ps1 -ArtifactRoot $env:RUNNER_TEMP -Version $env:APP_VERSION -PackagedAppPath $appPath
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: v${{ env.APP_VERSION }}

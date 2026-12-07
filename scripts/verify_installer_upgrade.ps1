@@ -1,10 +1,63 @@
-param([string]$ArtifactRoot,[string]$PreviousVersion,[string]$Version)
+param([string]$ArtifactRoot,[string]$PreviousVersion,[string]$Version,[string]$PackagedAppPath)
 $ErrorActionPreference = 'Stop'
 $SmokeRoot = $ArtifactRoot
 $InstallRoot = Join-Path $env:LOCALAPPDATA 'Programs\Iraq Data Analysis'
 $ApplicationPath = Join-Path $InstallRoot 'Iraq Data Analysis.exe'
 $DataRoot = Join-Path $env:LOCALAPPDATA 'INTERSOS Legal Platform'
 $Results = @{passed=$false;phase='starting'}
+function Check-Application([string]$Version) {
+    $AppProcess = Start-Process -FilePath $ApplicationPath -WindowStyle Hidden -PassThru
+    Write-Output "Waiting for application API version $Version."
+    $Deadline = (Get-Date).AddSeconds(90)
+    $ApiReady = $false
+    do {
+        Start-Sleep -Seconds 2
+        $ApplicationPids = @(Get-Process -Name 'Iraq Data Analysis' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+        foreach ($Connection in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$_.OwningProcess -in $ApplicationPids})) {
+            try {
+                Invoke-WebRequest "http://127.0.0.1:$($Connection.LocalPort)/" -SessionVariable ApplicationSession -TimeoutSec 3 | Out-Null
+                $Health = Invoke-RestMethod "http://127.0.0.1:$($Connection.LocalPort)/api/health" -WebSession $ApplicationSession -TimeoutSec 3
+                $Status = Invoke-RestMethod "http://127.0.0.1:$($Connection.LocalPort)/api/update/status" -WebSession $ApplicationSession -TimeoutSec 3
+                if ($Health.status -and $Status.currentVersion -eq $Version) {$ApiReady=$true;break}
+            } catch {}
+        }
+    } while (-not $ApiReady -and (Get-Date) -lt $Deadline)
+    if (-not $ApiReady) {
+        Get-Content -LiteralPath "$DataRoot/startup.log" -Tail 30 -ErrorAction SilentlyContinue
+        throw "Application $Version API did not respond."
+    }
+    Get-Process -Name 'Iraq Data Analysis' -ErrorAction SilentlyContinue | Stop-Process
+    Start-Sleep -Seconds 3
+}
+
+if ($PackagedAppPath) {
+    $ApplicationPath = (Resolve-Path -LiteralPath $PackagedAppPath).Path
+    $originalLocalAppData = $env:LOCALAPPDATA
+    try {
+        foreach ($profile in @('clean', 'existing')) {
+            $env:LOCALAPPDATA = Join-Path $SmokeRoot "iraq-$profile-$Version"
+            $DataRoot = Join-Path $env:LOCALAPPDATA 'INTERSOS Legal Platform'
+            New-Item -ItemType Directory -Path $DataRoot -Force | Out-Null
+            $settingsPath = Join-Path $DataRoot 'settings.json'
+            if ($profile -eq 'existing') {
+                @{appTheme='executive';upgradeSmokeMarker='retain-settings'} |
+                    ConvertTo-Json -Compress | Set-Content -LiteralPath $settingsPath -Encoding utf8
+            }
+            Check-Application $Version
+            if ($profile -eq 'existing') {
+                $settings = Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json
+                if ($settings.appTheme -ne 'executive' -or $settings.upgradeSmokeMarker -ne 'retain-settings') {
+                    throw 'The packaged application changed existing client preferences.'
+                }
+            }
+            Write-Output "The signed application started with the $profile profile."
+        }
+    } finally {
+        $env:LOCALAPPDATA = $originalLocalAppData
+    }
+    return
+}
+
 try {
     # Trust only the approved publisher in this disposable test runner.
     $CertificatePath = Join-Path $PSScriptRoot '../installer/INTERSOS-Code-Signing.cer'
@@ -44,30 +97,6 @@ try {
         }
         $InstallerProcess.Refresh()
         if ($InstallerProcess.ExitCode -ne 0) { throw "$Name installer failed: $($InstallerProcess.ExitCode)" }
-    }
-    function Check-Application([string]$Version) {
-        $AppProcess = Start-Process -FilePath $ApplicationPath -WindowStyle Hidden -PassThru
-        Write-Output "Waiting for application API version $Version."
-        $Deadline = (Get-Date).AddSeconds(90)
-        $ApiReady = $false
-        do {
-            Start-Sleep -Seconds 2
-            $ApplicationPids = @(Get-Process -Name 'Iraq Data Analysis' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
-            foreach ($Connection in @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$_.OwningProcess -in $ApplicationPids})) {
-                try {
-                    Invoke-WebRequest "http://127.0.0.1:$($Connection.LocalPort)/" -SessionVariable ApplicationSession -TimeoutSec 3 | Out-Null
-                    $Health = Invoke-RestMethod "http://127.0.0.1:$($Connection.LocalPort)/api/health" -WebSession $ApplicationSession -TimeoutSec 3
-                    $Status = Invoke-RestMethod "http://127.0.0.1:$($Connection.LocalPort)/api/update/status" -WebSession $ApplicationSession -TimeoutSec 3
-                    if ($Health.status -and $Status.currentVersion -eq $Version) {$ApiReady=$true;break}
-                } catch {}
-            }
-        } while (-not $ApiReady -and (Get-Date) -lt $Deadline)
-        if (-not $ApiReady) {
-            Get-Content -LiteralPath "$DataRoot/startup.log" -Tail 30 -ErrorAction SilentlyContinue
-            throw "Application $Version API did not respond."
-        }
-        Get-Process -Name 'Iraq Data Analysis' -ErrorAction SilentlyContinue | Stop-Process
-        Start-Sleep -Seconds 3
     }
     $Results.phase='installing-old'
     Install-Release $PreviousVersion
