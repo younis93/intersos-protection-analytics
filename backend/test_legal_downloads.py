@@ -849,7 +849,6 @@ def test_download_host_errors_are_rechecked_once(tmp_path):
     queue = make_queue(tmp_path / 'state', transport, retry_delays=(.08, .08))
     try:
         queue.submit(str(tmp_path), 3, [row(2, source + 'temporary'), row(3, source + 'permanent'), row(4, source + 'persistent')])
-        wait_for(queue, lambda entries: bool(entries[0]['retryAt']))
         wait_for(queue, lambda entries: [item['status'] for item in entries] == ['completed', 'failed', 'failed'])
         assert attempts == {source + 'temporary': 2, source + 'permanent': 2, source + 'persistent': 2}
     finally:

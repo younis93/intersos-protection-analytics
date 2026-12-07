@@ -191,13 +191,16 @@ def replace_original(original, mode, cancelled):
             return {'status': 'unsupported', 'message': message}
         if status != 'optimized':
             raise HTTPException(422, message or 'Unable to compress this file.')
-        output_stat = candidate.stat()
         with originals_lock:
             if cancelled.is_set():
                 return {'status': 'cancelled'}
-            check_snapshot(original, path.stat())
+            if not S_ISREG(path.lstat().st_mode):
+                raise HTTPException(409, 'The original file changed. Select it again before compressing it.')
+            with path.open('rb') as current:
+                check_snapshot(original, fstat(current.fileno()))
             copymode(path, candidate)
             candidate.replace(path)
+            output_stat = path.lstat()
         result_id = register_saved_result(path, output_stat)
         return {'status': 'replaced', 'bytes': output_stat.st_size, 'resultId': result_id}
 
