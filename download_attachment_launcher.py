@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 from contextlib import asynccontextmanager
+from ctypes import wintypes
 from pathlib import Path
 
 import uvicorn
@@ -24,6 +25,9 @@ from windows_window_frame import enable_per_monitor_dpi
 
 
 TITLE = "Download Attachment"
+MUTEX_NAME = r"Local\Download Attachment Desktop"
+ERROR_ALREADY_EXISTS = 183
+SW_RESTORE = 9
 DEFAULT_RELEASE_REPOSITORY = "younis93/download-attachment-releases"
 PROJECT = Path(__file__).resolve().parent
 ROOT = Path(getattr(sys, "_MEIPASS", PROJECT))
@@ -189,14 +193,42 @@ class Desktop:
         self._install_pending.clear()
 
 
+def _activate_existing_window():
+    user32 = ctypes.windll.user32
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+
+    hwnd = user32.FindWindowW(None, TITLE)
+    if hwnd:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindowAsync(hwnd, SW_RESTORE)
+        user32.SetForegroundWindow(hwnd)
+
+
 def main():
-    enable_per_monitor_dpi()
-    mutex = ctypes.windll.kernel32.CreateMutexW(None, False, r"Local\Download Attachment Desktop")
-    if ctypes.windll.kernel32.GetLastError() == 183:
-        ctypes.windll.user32.MessageBoxW(None, "Download Attachment is already open.", TITLE, 0x40)
-        return
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    ctypes.set_last_error(0)
+    mutex = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    error = ctypes.get_last_error()
     if not mutex:
-        raise OSError("Could not reserve the Download Attachment session.")
+        raise ctypes.WinError(error)
+    try:
+        if error == ERROR_ALREADY_EXISTS:
+            _activate_existing_window()
+            return
+        _run_desktop()
+    finally:
+        kernel32.CloseHandle(mutex)
+
+
+def _run_desktop():
+    enable_per_monitor_dpi()
     DATA.mkdir(parents=True, exist_ok=True)
     downloads.set_download_root(DATA / "downloads")
     desktop = Desktop()

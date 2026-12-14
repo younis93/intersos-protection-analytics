@@ -1,10 +1,33 @@
-from pathlib import Path
+import sys
 from threading import Event
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
+import download_attachment_launcher as launcher
 from backend import updater
 from download_attachment_launcher import make_app
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses the Windows session mutex")
+def test_duplicate_launch_activates_running_instance_and_exits(monkeypatch):
+    calls = []
+
+    def run_desktop():
+        calls.append("start")
+        if calls == ["start"]:
+            launcher.main()
+
+    monkeypatch.setattr(launcher, "MUTEX_NAME", rf"Local\Download Attachment Test {uuid4()}")
+    monkeypatch.setattr(launcher, "_activate_existing_window", lambda: calls.append("activate"))
+    monkeypatch.setattr(launcher, "_run_desktop", run_desktop)
+
+    launcher.main()
+    assert calls == ["start", "activate"]
+
+    launcher.main()
+    assert calls == ["start", "activate", "start"]
 
 
 def test_local_download_session_only(tmp_path, monkeypatch):

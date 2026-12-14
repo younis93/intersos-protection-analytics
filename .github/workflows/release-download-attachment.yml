@@ -3,6 +3,7 @@ name: Release Download Attachment
 on:
   push:
     tags: ["download-attachment-v*.*.*"]
+    branches: ["release/download-attachment-v*.*.*"]
 
 permissions:
   contents: read
@@ -44,7 +45,8 @@ jobs:
           SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERTIFICATE_PASSWORD }}
         run: |
           if (-not $env:SIGNING_CERTIFICATE_BASE64 -or -not $env:SIGNING_CERTIFICATE_PASSWORD) { throw "Official releases require signing secrets." }
-          if ($env:GITHUB_REF_NAME -notmatch '^download-attachment-v(\d+\.\d+\.\d+)$') { throw "Invalid standalone release tag." }
+          $ReleaseRef = $env:GITHUB_REF_NAME -replace '^release/', ''
+          if ($ReleaseRef -notmatch '^download-attachment-v(\d+\.\d+\.\d+)$') { throw "Invalid standalone release tag." }
           $Version = $Matches[1]
           "STANDALONE_VERSION=$Version" >> $env:GITHUB_ENV
           $Pfx = Join-Path $env:RUNNER_TEMP 'download-attachment-signing.pfx'
