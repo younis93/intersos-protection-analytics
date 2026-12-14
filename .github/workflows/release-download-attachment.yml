@@ -38,6 +38,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
       - name: Test download and update behavior
         run: python -m pytest backend/test_legal_downloads.py backend/test_legal_attachment_compression.py backend/test_updater.py backend/test_download_attachment_launcher.py
+      - name: Download and verify the WebView2 bootstrapper
+        shell: pwsh
+        run: |
+          $bootstrapper = 'installer/MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+          $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+              throw 'The Microsoft WebView2 bootstrapper signature is invalid.'
+          }
       - name: Package signed installer
         shell: pwsh
         env:
