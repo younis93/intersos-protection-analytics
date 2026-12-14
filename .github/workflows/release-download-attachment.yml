@@ -6,7 +6,7 @@ on:
     branches: ["release/download-attachment-v*.*.*"]
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: download-attachment-release
@@ -69,12 +69,20 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.DOWNLOAD_ATTACHMENT_RELEASE_TOKEN }}
+          SOURCE_RELEASE_TOKEN: ${{ github.token }}
         run: |
-          if (-not $env:GH_TOKEN) { throw "Configure the standalone release publishing token." }
           $Folder = 'release/download-attachment'
           $Installer = "$Folder/Download-Attachment-Setup-$env:STANDALONE_VERSION.exe"
           python scripts/generate_update_manifest.py "$env:STANDALONE_VERSION" "$env:RELEASE_REPOSITORY" "$Installer" "$Folder/update.json" DOWNLOAD_ATTACHMENT_RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Could not generate the standalone update manifest." }
+          if (-not $env:GH_TOKEN) {
+              $env:GH_TOKEN = $env:SOURCE_RELEASE_TOKEN
+              gh release create "download-attachment-staged-v$env:STANDALONE_VERSION" "$Installer" "$Folder/update.json" --repo "${{ github.repository }}" --draft --prerelease --latest=false --title "Download Attachment staging $env:STANDALONE_VERSION" --notes-file DOWNLOAD_ATTACHMENT_RELEASE_NOTES.md
+              if ($LASTEXITCODE -ne 0) { throw "Could not upload the signed standalone update for staging." }
+              gh release edit "download-attachment-staged-v$env:STANDALONE_VERSION" --repo "${{ github.repository }}" --draft=false --prerelease --latest=false
+              if ($LASTEXITCODE -ne 0) { throw "Could not publish the standalone staging assets." }
+              return
+          }
           gh release create "v$env:STANDALONE_VERSION" "$Installer" "$Folder/update.json" --repo "$env:RELEASE_REPOSITORY" --draft --title "Download Attachment $env:STANDALONE_VERSION" --notes-file DOWNLOAD_ATTACHMENT_RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Could not upload the standalone release." }
           gh release edit "v$env:STANDALONE_VERSION" --repo "$env:RELEASE_REPOSITORY" --draft=false --latest
