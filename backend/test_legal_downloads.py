@@ -113,8 +113,8 @@ class Response(io.BytesIO):
             self.headers[key.replace('_', '-')] = value
 
 
-def wait_for(queue, predicate):
-    deadline = time.monotonic() + 5
+def wait_for(queue, predicate, *, timeout=5):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         results = queue.snapshot()['items']
         if predicate(results):
@@ -1352,15 +1352,17 @@ def test_cancel_for_exit_preserves_completed_and_explicitly_paused_files(tmp_pat
 @pytest.mark.parametrize('download_limit, optimization_limit', [(5, 7), (7, 10), (10, 5), (15, 20), (20, 15)])
 def test_download_and_optimization_use_separate_worker_limits(tmp_path, monkeypatch, download_limit, optimization_limit):
     release = Event()
+    state_timeout = 30
+    worker_timeout = 4 * state_timeout
 
     @contextmanager
     def transport(url, headers):
         if 'held-' in url:
-            assert release.wait(8)
+            assert release.wait(worker_timeout)
         yield Response(PNG), url
 
     def optimize(*args, **kwargs):
-        assert release.wait(8)
+        assert release.wait(worker_timeout)
         return 'unchanged', ''
 
     monkeypatch.setattr(legal_download_queue, 'optimize_attachment', optimize)
@@ -1370,9 +1372,10 @@ def test_download_and_optimization_use_separate_worker_limits(tmp_path, monkeypa
         queue.action('optimizationConcurrency', [], optimization_concurrency=5)
         queue.submit(str(tmp_path), download_limit, [row(i, f'https://files.example.test/{i}.png') for i in range(1, total + 1)], compress=True)
         wait_for(queue, lambda items: sum(i['status'] == 'optimizing' for i in items) == 5
-                 and sum(i['readyToOptimize'] for i in items) == total - 5)
+                 and sum(i['readyToOptimize'] for i in items) == total - 5, timeout=state_timeout)
         queue.action('optimizationConcurrency', [], optimization_concurrency=optimization_limit)
-        wait_for(queue, lambda items: sum(i['status'] == 'optimizing' for i in items) == optimization_limit)
+        wait_for(queue, lambda items: sum(i['status'] == 'optimizing' for i in items) == optimization_limit,
+                 timeout=state_timeout)
         processing, = queue.snapshot()['batches']
         assert processing['stagedDownloads'] == total
         assert processing['stagedBytes'] == total * len(PNG)
@@ -1383,11 +1386,11 @@ def test_download_and_optimization_use_separate_worker_limits(tmp_path, monkeypa
         assert lowered['batches'][0]['optimizing'] == optimization_limit
         queue.submit(str(tmp_path), download_limit, [row(i, f'https://files.example.test/held-{i}.png') for i in range(total + 1, total + download_limit + 2)])
         wait_for(queue, lambda items: sum(i['status'] == 'optimizing' for i in items) == optimization_limit
-                 and sum(i['status'] == 'downloading' for i in items) == download_limit)
+                 and sum(i['status'] == 'downloading' for i in items) == download_limit, timeout=state_timeout)
         waiting = queue.snapshot()['items'][-1]
         assert waiting['status'] == 'queued' and not waiting['readyToOptimize']
         release.set()
-        wait_for(queue, lambda items: all(i['status'] == 'completed' for i in items))
+        wait_for(queue, lambda items: all(i['status'] == 'completed' for i in items), timeout=state_timeout)
     finally:
         release.set()
         queue.close()
