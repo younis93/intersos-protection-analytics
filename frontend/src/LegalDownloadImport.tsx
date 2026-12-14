@@ -73,9 +73,11 @@ function remapProfile(profile: DownloadProfile, sheet: Sheet): SpreadsheetDownlo
     },
     attachments: attachments && {...attachments, columns: attachments.columns.map(column => ({...column, column: resolve(column.column)}))},
     pattern: {...pattern, parts: pattern.parts.map(part => part.kind === 'column' ? {...part, column: resolve(part.column)} : part)},
-    groupColumns: (groupColumns ?? []).map(resolve),
+    groupColumns: (groupColumns ?? []).map(index => index === attachmentFieldGroup ? index : resolve(index)),
   };
 }
+
+const attachmentFieldGroup = -2;
 
 function previewFilename(row: PreviewRow, extension?: string) {
   const stem = row.filenameStem ?? (row.extension ? row.filename.slice(0, -row.extension.length) : row.filename);
@@ -85,7 +87,7 @@ function previewFilename(row: PreviewRow, extension?: string) {
 export default function LegalDownloadImport({standalone = false, disabled: queueBusy, busy, setBusy, onQueue, workspaceRevision, onCase, queueCount, onShowQueue, onShowPaused, batches, restoreBatch, onResumeBatch, onStartNewSession}: {
   standalone?: boolean; disabled: boolean; busy: boolean; setBusy: (value: boolean) => void; onQueue: (folder: string, rows: SourceRow[], batch: BatchSource) => Promise<boolean>;
   batches: ResumableBatch[]; restoreBatch?: ResumableBatch; onResumeBatch: (id: string) => Promise<boolean>; onStartNewSession: () => void;
-  workspaceRevision?: string; onCase: (selection: AttachmentCaseSelection) => void; queueCount: number; onShowQueue: () => void; onShowPaused: () => void;
+  workspaceRevision?: string; onCase: (selection: AttachmentCaseSelection) => void; queueCount: number; onShowQueue: (moveFocus?: boolean) => void; onShowPaused: () => void;
 }) {
   const [inputMode, setInputMode] = useState<'spreadsheet' | 'links'>('spreadsheet');
   const [pastedLinks, setPastedLinks] = useState('');
@@ -195,9 +197,9 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
   useEffect(() => {
     if (previewCollapsed && focusQueueAfterSubmit.current) {
       focusQueueAfterSubmit.current = false;
-      onShowQueue();
+      onShowQueue(!standalone);
     }
-  }, [previewCollapsed, onShowQueue]);
+  }, [previewCollapsed, onShowQueue, standalone]);
   const editableFilename = direct || custom;
   const modeNames = editableFilename ? manualNames : automaticNames;
   const nameOverrides = useMemo(() => ({...bulkNames, ...modeNames}), [bulkNames, modeNames]);
@@ -275,6 +277,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
   const availableFilenameColumns: Array<[string, string]> = [['', 'Choose a column'],
     ...columnOptions.slice(1).filter(([value]) => !attachmentIndexes.has(Number(value)) && !filenameColumns.includes(Number(value)))];
   const folderHeaders = sheet?.headers.filter(({index}) => !attachmentIndexes.has(index) && index !== beneficiaryNameColumn) ?? [];
+  if (supportsAttachmentColumns) folderHeaders.unshift({index: attachmentFieldGroup, label: 'Attachment field'});
   const pattern = useMemo(() => ({parts: namingParts.map(({id: _id, ...part}) => part), separator}), [namingParts, separator]);
   const urlColumnKey = [...attachmentIndexes].sort((a, b) => a - b).join(',');
   useEffect(() => {
@@ -393,7 +396,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
 
   function applySheet(next: Sheet, keepManual = false) {
     setAppliedProfile('');
-    const detected = next.attachmentColumns?.length ? next.attachmentColumns : next.mapping.url === null ? [] : [next.mapping.url];
+    const detected = next.attachmentColumns ?? (next.mapping.url === null ? [] : [next.mapping.url]);
     const suggested = next.filenameColumn;
     const {caseId, name, url} = next.mapping;
     const safeCaseId = detected.includes(caseId ?? -1) ? null : caseId;
@@ -481,7 +484,8 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
           else setAutoParts(parts);
           setGroupColumns(setup.groupColumns ?? (setup.groupBy == null ? [] : [setup.groupBy]));
           if (setup.attachments) {
-            setAttachmentChoices(setup.attachments.columns.map(column => ({...column, included: true})));
+            setAttachmentChoices(setup.attachments.columns.filter(({column}) => originalSheet.attachmentColumns?.includes(column))
+              .map(column => ({...column, included: true})));
             setIncludeFieldOverride(setup.attachments.includeField);
           }
           if (settings.names) {
@@ -489,7 +493,8 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
             restoreNames(Object.fromEntries(settings.names.map(name => [previewRowKey({...name, caseId: '', name: ''}), name.stem])));
           }
         } else if (originalSheet.attachmentColumns && settings.attachmentColumns?.length) {
-          setAttachmentChoices(settings.attachmentColumns.map(column => ({...column, included: true})));
+          setAttachmentChoices(settings.attachmentColumns.filter(({column}) => originalSheet.attachmentColumns?.includes(column))
+            .map(column => ({...column, included: true})));
         }
       }
       const incomplete = !settings.folder || [settings.compress, settings.compressionMode, settings.keepOriginal, settings.convertTo, settings.allowLargeFiles].some(value => value === undefined);
@@ -551,7 +556,8 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
       setSeparatorPreset(preset ?? 'custom');
       setCustomSeparator(preset ? '' : setup.pattern.separator);
       setGroupColumns(setup.groupColumns ?? []);
-      setAttachmentChoices((setup.attachments?.columns ?? []).map(column => ({...column, included: true})));
+      setAttachmentChoices((setup.attachments?.columns ?? []).filter(({column}) => sheet.attachmentColumns?.includes(column))
+        .map(column => ({...column, included: true})));
       setIncludeFieldOverride(setup.attachments?.includeField);
       setFolder(profile.folder);
       setCompress(profile.compress);
@@ -1026,7 +1032,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
     <header className="ld-panel-heading ld-source-heading">
       <h2 id="ld-import-title">Import files</h2>
       {queueCount > 0 && <div className="ld-actions">
-        <button type="button" className="soft ld-queue-link" onClick={onShowQueue}><List aria-hidden="true"/>View queue <span>{queueCount.toLocaleString()}</span></button>
+        <button type="button" className="soft ld-queue-link" onClick={() => onShowQueue()}><List aria-hidden="true"/>View queue <span>{queueCount.toLocaleString()}</span></button>
       </div>}
     </header>
     {(restoring || restoreNotice) && <p className="ld-note" role="status">{restoring ? 'Restoring saved settings…' : restoreNotice}</p>}
@@ -1039,7 +1045,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
       <div className="ld-actions">
         <button type="button" className="soft" onClick={onShowPaused}><List aria-hidden="true"/>View paused downloads</button>
         <button type="button" className="primary" disabled={disabled} onClick={async () => {
-          if (await onResumeBatch(recoverableBatch.id)) {setSessionChoiceMade(true); onShowQueue();}
+          if (await onResumeBatch(recoverableBatch.id)) {setSessionChoiceMade(true); onShowQueue(!standalone);}
         }}>Resume downloads</button>
       </div>
     </div>}
@@ -1153,7 +1159,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
     </div>
     </div>
     {source && sheets.length > 1 && <div className="ld-source-sheet">{sheetControl}</div>}
-    {source && sheet && attachments && <LegalAttachmentColumns headers={sheet.headers} choices={attachmentChoices}
+    {source && sheet && attachments && <LegalAttachmentColumns headers={sheet.headers} detectedColumns={sheet.attachmentColumns ?? []} choices={attachmentChoices}
       includeField={attachments.includeField} reservedColumns={assigned} disabled={disabled}
       onChange={changeAttachmentChoices} onIncludeFieldChange={setIncludeFieldOverride}/>}
     {showProfiles && source && sheet && <dialog ref={profileDialog} className="glass ld-profiles-dialog" aria-labelledby="ld-profiles-title"
@@ -1239,6 +1245,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
         {(!showBulkRename || invalidSeparator) && <LegalDownloadNaming key={JSON.stringify([source.id, sheetIndex, custom])}
           parts={namingParts} onPartsChange={custom ? setManualParts : setAutoParts}
           manual={custom} columnOptions={availableFilenameColumns} headers={sheet.headers} disabled={disabled}
+          attachmentField={attachments?.columns.length ? {included: attachments.includeField, onChange: setIncludeFieldOverride} : undefined}
           separatorPreset={separatorPreset} onSeparatorPresetChange={setSeparatorPreset}
           customSeparator={customSeparator} onCustomSeparatorChange={setCustomSeparator} invalidSeparator={invalidSeparator}/>}
         <LegalDownloadFolders headers={folderHeaders} columns={groupColumns} disabled={disabled} onChange={setGroupColumns}/>
@@ -1379,7 +1386,7 @@ export default function LegalDownloadImport({standalone = false, disabled: queue
       {message && <div className="ld-import-success">
         <span role="status"><CheckCircle2 aria-hidden="true"/>{message}</span>
         <div className="ld-actions">
-          <button type="button" className="soft" onClick={onShowQueue}>View queue</button>
+          <button type="button" className="soft" onClick={() => onShowQueue()}>View queue</button>
         </div>
       </div>}
     </section>}

@@ -77,8 +77,9 @@ export default function LegalDownloadsPage({workspaceRevision, metadata, standal
   const queueHeading = useRef<HTMLHeadingElement>(null);
   const caseRequest = useRef<AbortController | undefined>(undefined);
   const {copy, notification: copyNotification} = useKoboCopy();
-  const showQueue = useCallback(() => {
-    queueHeading.current?.focus({preventScroll: true});
+  const showQueue = useCallback((moveFocus = true) => {
+    if (document.hidden || !document.hasFocus()) return;
+    if (moveFocus) queueHeading.current?.focus({preventScroll: true});
     queueHeading.current?.scrollIntoView({block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
   }, []);
 

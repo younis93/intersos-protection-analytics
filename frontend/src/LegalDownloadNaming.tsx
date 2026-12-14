@@ -19,19 +19,23 @@ const separatorOptions: Array<[SeparatorPreset, string]> = [
   ['none', 'No separator'],
   ['custom', 'Custom'],
 ];
+const attachmentFieldOption = 'attachment-field';
 
 export default function LegalDownloadNaming({
   parts, onPartsChange, manual, columnOptions, headers, disabled, separatorPreset, onSeparatorPresetChange,
-  customSeparator, onCustomSeparatorChange, invalidSeparator,
+  customSeparator, onCustomSeparatorChange, invalidSeparator, attachmentField,
 }: {
   parts: NamingPart[]; onPartsChange: (parts: NamingPart[]) => void; manual: boolean;
   columnOptions: Array<[string, string]>; headers: Sheet['headers']; disabled: boolean;
   separatorPreset: SeparatorPreset; onSeparatorPresetChange: (preset: SeparatorPreset) => void;
   customSeparator: string; onCustomSeparatorChange: (value: string) => void; invalidSeparator: boolean;
+  attachmentField?: {included: boolean; onChange: (included: boolean) => void};
 }) {
   const nextText = useRef(0);
   const focusText = useRef('');
   const full = parts.length >= 1024;
+  const filenameOptions: Array<[string, string]> = manual && !full ? [...columnOptions] : [['', 'Choose a part']];
+  if (attachmentField && !attachmentField.included) filenameOptions.splice(1, 0, [attachmentFieldOption, 'Attachment field']);
 
   function movePart(position: number, offset: number) {
     const next = [...parts];
@@ -54,7 +58,7 @@ export default function LegalDownloadNaming({
       <h4>Filename parts</h4>
       {manual && <p className="ld-config-description">You can also edit individual filenames in File preview.</p>}
     </div>
-    {!!parts.length && <ol aria-label="Filename part order">
+    {(parts.length > 0 || attachmentField?.included) && <ol aria-label="Filename part order">
       {parts.map((part, position) => {
         const label = part.kind === 'field' ? (part.field === 'caseId' ? 'Case ID' : 'Name')
           : part.kind === 'column' ? headers.find(header => header.index === part.column)?.label ?? 'Column ' + (part.column + 1)
@@ -89,11 +93,21 @@ export default function LegalDownloadNaming({
           </div>
         </li>;
       })}
+      {attachmentField?.included && <li>
+        <div className="ld-filename-column">
+          <span className="ld-filename-part-label">Attachment field</span>
+          <div className="ld-actions">
+            <button className="soft ld-part-action" type="button" aria-label="Remove attachment field from filename"
+              title="Remove attachment field from filename" disabled={disabled} onClick={() => attachmentField.onChange(false)}><X aria-hidden="true"/></button>
+          </div>
+        </div>
+      </li>}
     </ol>}
     <div className="ld-naming-add">
-      {manual && <AppSelect label="Add filename column" icon={Plus} value="" options={columnOptions} searchable preserveOrder
-        disabled={disabled || full || columnOptions.length <= 1} onChange={value => {
-          if (value !== '') onPartsChange([...parts, {kind: 'column', column: Number(value), id: 'column-' + value}]);
+      {(manual || filenameOptions.length > 1) && <AppSelect label={manual ? 'Add filename column' : 'Add filename part'} icon={Plus} value="" options={filenameOptions} searchable preserveOrder
+        disabled={disabled || filenameOptions.length <= 1} onChange={value => {
+          if (value === attachmentFieldOption) attachmentField?.onChange(true);
+          else if (value !== '') onPartsChange([...parts, {kind: 'column', column: Number(value), id: 'column-' + value}]);
         }}/>}
       <button className="soft ld-add-text" type="button" disabled={disabled || full} onClick={() => {
         let id = 'text-' + nextText.current++;

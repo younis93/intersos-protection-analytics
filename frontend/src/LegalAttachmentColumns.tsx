@@ -5,13 +5,13 @@ import type {Sheet} from './legalDownloadsApi';
 export type AttachmentColumnChoice = {column: number; label?: string; included: boolean};
 
 export default function LegalAttachmentColumns({
-  headers, choices, includeField, reservedColumns, disabled, onChange, onIncludeFieldChange,
+  headers, detectedColumns, choices, includeField, reservedColumns, disabled, onChange, onIncludeFieldChange,
 }: {
-  headers: Sheet['headers']; choices: AttachmentColumnChoice[]; includeField: boolean;
+  headers: Sheet['headers']; detectedColumns: number[]; choices: AttachmentColumnChoice[]; includeField: boolean;
   reservedColumns: number[]; disabled: boolean;
   onChange: (choices: AttachmentColumnChoice[]) => void; onIncludeFieldChange: (include: boolean) => void;
 }) {
-  const available = headers.filter(({index}) => index >= 0 && !reservedColumns.includes(index) && !choices.some(choice => choice.column === index));
+  const available = headers.filter(({index}) => detectedColumns.includes(index) && !reservedColumns.includes(index) && !choices.some(choice => choice.column === index));
   const selectedCount = choices.filter(choice => choice.included).length;
   const options: Array<[string, string]> = [['', 'Choose a column'], ...available.map(({index, label}): [string, string] =>
     [String(index), label + ' \u00b7 Column ' + (index + 1)])];
@@ -23,7 +23,7 @@ export default function LegalAttachmentColumns({
 
   return <fieldset className="ld-attachment-columns" disabled={disabled}>
     <legend><Paperclip aria-hidden="true"/>Attachment columns</legend>
-    {!selectedCount && <p className="ld-note">Choose at least one column that contains attachment links.</p>}
+    {!selectedCount && <p className="ld-note">{detectedColumns.length ? 'Choose at least one column that contains attachment links.' : 'No attachment links were found in this sheet.'}</p>}
     {!!choices.length && <ul className="ld-attachment-column-list">
       {choices.map(choice => {
         const header = labels.get(choice.column) ?? 'Column ' + (choice.column + 1);

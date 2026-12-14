@@ -21,12 +21,14 @@ from .file_security import validate_xlsx_archive
 MAX_ROWS = 20_000
 PREVIEW_WINDOW_ROWS = 5_000
 MAX_COLUMNS = 512
+ATTACHMENT_COLUMN_SCAN_VERSION = 2
 ARCHIVE_EXTENSIONS = {'.zip', '.rar', '.7z', '.gz'}
 EXTENSIONS = ({'.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff', '.bmp', '.heic', '.heif', '.avif',
                '.docx', '.xlsx', '.pptx', '.docm', '.xlsm', '.pptm', '.doc', '.xls', '.ppt', '.odt', '.ods', '.odp',
                '.rtf', '.csv', '.tsv', '.txt', '.mp3', '.wav', '.mp4', '.m4a', '.mov'} | ARCHIVE_EXTENSIONS)
 FIELDS = ('caseId', 'name', 'url')
 BENEFICIARY_NAME_COLUMN = -1
+ATTACHMENT_FIELD_GROUP = -2
 BENEFICIARY_NAME_HEADER = {'index': BENEFICIARY_NAME_COLUMN, 'label': 'Name from Beneficiaries'}
 UNSAFE_FILENAME_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]')
 LITERAL_HYPERLINK = re.compile(r'^=\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"((?:[^"]|"")*)"\s*[,;)]', re.IGNORECASE)
@@ -193,7 +195,9 @@ def source_sheets(raw, filename):
             except csv.Error:
                 dialect = csv.excel
             text.seek(0)
-            yield [(Path(filename).stem, csv.reader(map(repair, text), dialect))]
+            # Sniffer can infer doublequote=False from a sample without escaped
+            # quotes, which breaks quoted notes with escaped quotes later on.
+            yield [(Path(filename).stem, csv.reader(map(repair, text), dialect, doublequote=True))]
         finally:
             text.detach()
     elif suffix == '.xlsx':
@@ -269,11 +273,11 @@ def sheet_headers(rows):
     return 0, []
 
 
-def detect_attachment_columns(rows, headers, limit):
+def detect_attachment_columns(rows, headers):
     remaining = {header['index'] for header in headers}
     detected = set()
-    for offset, cells in enumerate(rows):
-        if offset >= limit or not remaining:
+    for cells in rows:
+        if not remaining:
             break
         found = set()
         for index in remaining:
@@ -300,7 +304,8 @@ def inspect_source(raw, filename):
             _, headers = sheet_headers(rows)
             filename_columns = [column['index'] for column in headers if column['label'].strip().casefold() == 'filename base']
             result.append({'name': title, 'headers': headers, 'mapping': header_mapping(headers),
-                           'attachmentColumns': detect_attachment_columns(rows, headers, PREVIEW_WINDOW_ROWS),
+                           'attachmentColumns': detect_attachment_columns(rows, headers),
+                           'attachmentColumnScanVersion': ATTACHMENT_COLUMN_SCAN_VERSION,
                            'filenameColumn': filename_columns[0] if len(filename_columns) == 1 else None})
         return {'sheets': result}
 
@@ -346,11 +351,15 @@ def preview_source(raw, filename, sheet, mapping, filename_columns=None, benefic
         if multi and (not url_columns or len(url_columns) != len(attachment_columns) or not url_columns.keys() <= columns):
             raise ValueError('Choose one or more distinct attachment columns.')
         scoped = multi and (len(url_columns) > 1 or include_attachment_field)
+        field_labels = {index: label.strip() or header_labels[index] for index, label in url_columns.items()} if multi else {}
         if beneficiary_names is not None:
             columns.add(BENEFICIARY_NAME_COLUMN)
         folder_columns = group_columns if group_columns is not None else ([] if group_by is None else [group_by])
+        allowed_group_columns = columns - url_columns.keys() - {BENEFICIARY_NAME_COLUMN}
+        if multi:
+            allowed_group_columns.add(ATTACHMENT_FIELD_GROUP)
         if (len(folder_columns) > 5 or len(set(folder_columns)) != len(folder_columns)
-                or any(index not in columns or index in url_columns or index == BENEFICIARY_NAME_COLUMN for index in folder_columns)):
+                or not set(folder_columns) <= allowed_group_columns):
             raise ValueError('Choose up to five distinct spreadsheet columns for folders.')
         if (filename_parts is not None or multi) and UNSAFE_FILENAME_CHARACTERS.search(separator):
             raise ValueError('Choose a separator without characters Windows forbids in filenames.')
@@ -387,10 +396,21 @@ def preview_source(raw, filename, sheet, mapping, filename_columns=None, benefic
         count = 0
         has_more = False
         for number, cells in records:
-            folder_values = tuple(cell_text(cells[index], 'caseId') if index < len(cells) else '' for index in folder_columns)
-            if folder_values and any(index < len(cells) and cell_text(cells[index], 'url') for index in url_columns):
-                for depth, value in enumerate(folder_values):
-                    sibling_values.setdefault(folder_values[:depth], set()).add(value)
+            def read_column(index, role):
+                return cell_text(cells[index], role) if index is not None and 0 <= index < len(cells) else ''
+
+            links = [(index, read_column(index, 'url')) for index in url_columns]
+            folder_columns_values = tuple(read_column(index, 'caseId') for index in folder_columns)
+            folders_by_attachment = {}
+            if folder_columns:
+                for index, url in links:
+                    if not url:
+                        continue
+                    values = tuple(field_labels[index] if column == ATTACHMENT_FIELD_GROUP else value
+                                   for column, value in zip(folder_columns, folder_columns_values))
+                    folders_by_attachment[index] = values
+                    for depth, value in enumerate(values):
+                        sibling_values.setdefault(values[:depth], set()).add(value)
             if number <= header_row + row_offset:
                 continue
             if not whole_sheet and count == window:
@@ -399,16 +419,12 @@ def preview_source(raw, filename, sheet, mapping, filename_columns=None, benefic
                     break
                 continue
             count += 1
-            def read_column(index, role):
-                return cell_text(cells[index], role) if index is not None and index < len(cells) else ''
-
             case_id = read_column(mapping['caseId'], 'caseId')
             if linked_name:
                 case_id = clean_id(case_id)
             key = case_id if linked_name else ''
             linked = beneficiary_names.get(key) if linked_name else ''
             name = (linked or '') if mapping['name'] == BENEFICIARY_NAME_COLUMN else read_column(mapping['name'], 'name')
-            links = [(index, read_column(index, 'url')) for index in url_columns]
             if whole_sheet and not any(url for _, url in links):
                 continue
             if multi:
@@ -472,7 +488,7 @@ def preview_source(raw, filename, sheet, mapping, filename_columns=None, benefic
                     except ValueError as exc:
                         error = str(exc)
                 original_field = header_labels[index] if multi else ''
-                field_label = url_columns[index].strip() or original_field
+                field_label = field_labels.get(index, '')
                 stem = base_stem
                 if include_attachment_field and multi:
                     safe_field = clean_filename_stem(field_label) or f'Attachment {index + 1}'
@@ -491,8 +507,8 @@ def preview_source(raw, filename, sheet, mapping, filename_columns=None, benefic
                 if linked_name and not linked and key and url:
                     warning = 'Conflicting names for this Case ID in Beneficiaries.' if key in beneficiary_names else 'No beneficiary name found for this Case ID.'
                     row['warning'] = warning + (' Using Case ID for the filename.' if id_fallback and not error else '')
-                if folder_values and url:
-                    grouped.append((row, folder_values))
+                if index in folders_by_attachment:
+                    grouped.append((row, folders_by_attachment[index]))
                 preview.append(row)
         if grouped:
             folders = {parent: group_folder_names(values) for parent, values in sibling_values.items()}

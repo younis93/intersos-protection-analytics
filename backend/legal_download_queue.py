@@ -933,9 +933,10 @@ class DownloadQueue:
         else:
             self._fail(job, error)
 
-    def _cancel(self, job):
-        job.part.unlink(missing_ok=True)
-        job.optimized_part.unlink(missing_ok=True)
+    def _cancel(self, job, *, remove_partial=True):
+        if remove_partial:
+            job.part.unlink(missing_ok=True)
+            job.optimized_part.unlink(missing_ok=True)
         job.status = 'cancelled'
         job.outcome_epoch = self.totals_epoch
         job.received = 0
@@ -1062,11 +1063,29 @@ class DownloadQueue:
     def _start_new_session(self, current_only, page_view):
         next_session = uuid4().hex
         jobs = [job for job in self._session_jobs() if job.session_id == self.session_id and (not job.hidden or job.status == 'failed')]
+        folder_counts = Counter(job.folder for job in jobs if job.id not in self.running
+                                and job.status not in FINISHED and not job.pending_digest)
+        partial_ids_by_folder = {}
+        for folder, count in folder_counts.items():
+            if count < 16:
+                continue
+            try:
+                with os.scandir(folder) as entries:
+                    prefix = '.intersos-download-'
+                    partial_ids_by_folder[folder] = {entry.name[len(prefix):].split('.', 1)[0].casefold() for entry in entries
+                                                     if entry.name.lower().startswith(prefix) and entry.name.lower().endswith('.part')}
+            except OSError:
+                pass  # Keep the per-file cleanup and warning for unavailable folders.
+        clean_without_io = {job.id for job in jobs if job.id not in self.running and not job.pending_digest
+                            and job.folder in partial_ids_by_folder and job.id.casefold() not in partial_ids_by_folder[job.folder]}
         with self.db:
             for job in jobs:
                 state = job.status if job.status in FINISHED | {'failed'} else 'cancelling'
-                self._write(replace(job, hidden=True, status=state, resume_on_reopen=False, resume_requested=False,
-                                    discard_partial=state == 'failed'))
+                updated = replace(job, hidden=True, status=state, resume_on_reopen=False, resume_requested=False,
+                                  discard_partial=state == 'failed' and job.id not in clean_without_io)
+                if state == 'cancelling' and job.id in clean_without_io:
+                    self._cancel(updated, remove_partial=False)
+                self._write(updated)
             self._write_preferences(self.concurrency, False, self.optimization_concurrency, '', next_session)
         self.session_id, self.current_batch_id, self.paused = next_session, '', False
         self.session_job_ids.clear()
@@ -1075,11 +1094,14 @@ class DownloadQueue:
         for job in jobs:
             job.hidden = True
             job.resume_on_reopen = job.resume_requested = False
-            job.discard_partial = job.status == 'failed'
+            job.discard_partial = job.status == 'failed' and job.id not in clean_without_io
             if job.status not in FINISHED | {'failed'}:
+                if job.id in clean_without_io:
+                    self._cancel(job, remove_partial=False)
+                    continue
                 job.status = 'cancelling'
             # Failed transfers can also leave a partial. Keep their historical outcome.
-            if job.id not in self.running and job.status in ('cancelling', 'failed'):
+            if job.id not in self.running and (job.status == 'cancelling' or job.discard_partial):
                 try:
                     if job.status == 'failed':
                         self._discard_failed_partial(job)

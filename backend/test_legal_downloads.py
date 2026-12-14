@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import io
 import json
 import os
@@ -24,7 +25,7 @@ from pypdf import PdfReader, PdfWriter
 from . import legal_download_api, legal_download_queue
 from .legal_download_api import DownloadRow
 from .legal_download_http import DownloadError, file_extension, public_connection
-from .legal_download_import import inspect_source, parse_link, preview_pasted_links, preview_source
+from .legal_download_import import ATTACHMENT_FIELD_GROUP, inspect_source, parse_link, preview_pasted_links, preview_source
 from .legal_download_queue import DownloadQueue
 from .legal_attachment_unlock import create_unlocked_copy
 
@@ -388,6 +389,43 @@ def test_detect_late_links_and_workbook_hyperlink_cells():
     rows = preview_source(raw, 'book.xlsx', sheet.title, {'caseId': 0, 'name': 1, 'url': None},
                           attachment_columns=selected, include_attachment_field=True)['rows']
     assert [row['filename'] for row in rows] == ['1 - Person - Actual link.pdf', '1 - Person - Formula link.pdf', '151 - Person - Late plain URL.pdf']
+
+
+def test_only_link_columns_are_detected_and_attachment_labels_can_group_files():
+    raw = ('Case ID,Name,Date,URL,Receipt\n'
+           '1,Person,2026-12-14,https://files.example.test/file.zip,\n'
+           + '1,Person,2026-12-14,,\n' * 5000
+           + '1,Person,2026-12-14,,https://files.example.test/file.rar\n').encode()
+    sheet, = inspect_source(raw, 'book.csv')['sheets']
+    assert sheet['attachmentColumns'] == [3, 4]
+    no_links, = inspect_source(b'Date,URL\n2026-12-14,pending\n', 'book.csv')['sheets']
+    assert no_links['attachmentColumns'] == []
+
+    selected = [legal_download_api.AttachmentColumn(column=3, label='Case papers'),
+                legal_download_api.AttachmentColumn(column=4)]
+    rows = preview_source(raw, 'book.csv', sheet['name'], {'caseId': 0, 'name': 1, 'url': None},
+                          attachment_columns=selected, include_attachment_field=True,
+                          group_columns=[2, ATTACHMENT_FIELD_GROUP], whole_sheet=True)['rows']
+    assert [(row['filename'], row['groupFolder']) for row in rows] == [
+        ('1 - Person - Case papers.zip', '2026-12-14/Case papers'),
+        ('1 - Person - Receipt.rar', '2026-12-14/Receipt'),
+    ]
+
+
+def test_csv_escaped_quotes_after_dialect_sample_keep_links_in_their_column():
+    source = io.StringIO(newline='')
+    writer = csv.writer(source)
+    writer.writerow(['Case ID', 'Notes', 'Date', 'URL'])
+    writer.writerows([['1', 'a' * 80, '2026-12-14', '']] * 220)
+    url = 'https://files.example.test/attachment.pdf'
+    writer.writerow(['2', 'Previous referral "Approved"\nSee note', '2026-12-14', url])
+    raw = source.getvalue().encode()
+
+    sheet, = inspect_source(raw, 'cases.csv')['sheets']
+    assert sheet['attachmentColumns'] == [3]
+    rows = preview_source(raw, 'cases.csv', sheet['name'], sheet['mapping'], [], manual_filename=True,
+                          attachment_columns=[legal_download_api.AttachmentColumn(column=3)])['rows']
+    assert [(row['row'], row['attachmentColumn'], row['url']) for row in rows] == [(222, 3, url)]
 
 
 def test_group_destination_does_not_follow_symlinks(tmp_path):
@@ -974,11 +1012,29 @@ def test_whole_sheet_selection_queues_more_than_20000_urls(tmp_path, monkeypatch
             assert len(whole['rows']) == linked and 'sourceValues' not in whole['rows'][-1]
             assert whole['rows'][-1]['row'] == linked + 1
             rows = [{key: row[key] for key in ('row', 'caseId', 'name', 'url')} for row in whole['rows']]
+            skipped = [{'row': row['row'], 'caseId': row['caseId'], 'reason': 'Not selected'} for row in rows[1:]]
+            selection = client.post('/api/legal/downloads', json={'folder': str(tmp_path), 'source': 'contacts.csv',
+                                    'sheet': 'contacts', 'rows': rows[:1], 'skipped': skipped})
+            assert selection.status_code == 200
+            selection_id = selection.json()['submittedBatchId']
+            assert len(queue.batches[selection_id]['skipped']) == linked - 1
             added = client.post('/api/legal/downloads', json={'folder': str(tmp_path), 'source': 'contacts.csv', 'sheet': 'contacts', 'rows': rows})
             assert added.status_code == 200
             result = added.json()
-            assert len(result['items']) == result['batches'][0]['total'] == linked
+            assert len(result['items']) == linked + 1
+            assert next(batch for batch in result['batches'] if batch['id'] == result['submittedBatchId'])['total'] == linked
             assert all(item['status'] == 'queued' for item in result['items'])
+            ids = [item['id'] for item in result['items']]
+            resumed = client.post('/api/legal/downloads/actions?view=page', json={'action': 'resume', 'ids': ids})
+            assert resumed.status_code == 200
+            partial = queue.jobs[ids[-1]].part
+            partial.write_bytes(b'partial bytes')
+            writes = Mock(wraps=queue._write)
+            monkeypatch.setattr(queue, '_write', writes)
+            reset = client.post('/api/legal/downloads/actions?view=page', json={'action': 'newSession'})
+            assert reset.status_code == 200 and reset.json()['items'] == [] and reset.json()['matched'] == 0
+            assert not partial.exists()
+            assert writes.call_count == len(ids) + 1
     finally:
         queue.close()
 

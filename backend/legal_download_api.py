@@ -22,7 +22,7 @@ from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import BaseModel, Field, SecretStr, StrictInt, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .legal_download_import import BENEFICIARY_NAME_COLUMN, BENEFICIARY_NAME_HEADER, MAX_COLUMNS, MAX_ROWS, PREVIEW_WINDOW_ROWS, inspect_source, parse_link, preview_pasted_links, preview_source, preview_source_values
+from .legal_download_import import ATTACHMENT_COLUMN_SCAN_VERSION, BENEFICIARY_NAME_COLUMN, BENEFICIARY_NAME_HEADER, MAX_COLUMNS, PREVIEW_WINDOW_ROWS, inspect_source, parse_link, preview_pasted_links, preview_source, preview_source_values
 from .legal_attachment_unlock import create_unlocked_copy
 from .legal_download_queue import DEFAULT_DOWNLOAD_LIMIT, DownloadQueue, publish_file, transfer_failure
 
@@ -190,7 +190,8 @@ async def imported_spreadsheet(source_id: str, request: Request):
     try:
         local_queue = await run_in_threadpool(get_queue)
         details = await run_in_threadpool(local_queue.source_details, source_id)
-        if any('attachmentColumns' not in sheet for sheet in details['sheets']):
+        if any('attachmentColumns' not in sheet or sheet.get('attachmentColumnScanVersion') != ATTACHMENT_COLUMN_SCAN_VERSION
+               for sheet in details['sheets']):
             refreshed = await parse_source(parse_cached_source, local_queue, source_id, inspect_source)
             await run_in_threadpool(local_queue.update_source_sheets, source_id, refreshed['sheets'])
             details = {**details, **refreshed}
@@ -412,7 +413,7 @@ class Batch(BaseModel):
     allowLargeFiles: bool = False
     importSetup: SavedImportSetup | None = None
     pasteSetup: PasteSetup | None = None
-    skipped: list[SkippedDownload] = Field(default_factory=list, max_length=MAX_ROWS)
+    skipped: list[SkippedDownload] = Field(default_factory=list)
 
 
 class CompressionPreview(BaseModel):
@@ -429,7 +430,7 @@ class PastedLinks(BaseModel):
 
 class Action(BaseModel):
     action: Literal['pause', 'resume', 'retry', 'cancel', 'pauseAll', 'continueAll', 'retryFailed', 'clear', 'resumeBatch', 'newSession', 'concurrency', 'optimizationConcurrency', 'relocate']
-    ids: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
+    ids: list[str] = Field(default_factory=list)
     url: str | None = Field(default=None, max_length=8192)
     concurrency: Literal[3, 4, 5, 7, 10, 15, 20] | None = None
     optimizationConcurrency: Literal[5, 7, 10, 15, 20] | None = None
