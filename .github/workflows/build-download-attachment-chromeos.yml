@@ -40,8 +40,10 @@ jobs:
         run: |
           dpkg -i release/chromeos/*.deb
           app=/opt/intersos-download-attachment
+          cd "$app"
           PYTHONPATH="$app/vendor:$app" python3 - <<'PY'
           from pathlib import Path
+          from threading import Event
           from tempfile import TemporaryDirectory
           import gi
           gi.require_version('Gtk', '3.0')
@@ -49,18 +51,24 @@ jobs:
           from gi.repository import Gtk, WebKit2
           from download_attachment_launcher import VERSION, make_app
           from download_attachment_linux import queue_protection
-          from backend.legal_download_api import close_queue, get_queue, set_download_root
-          assert VERSION != '1.0.0'
+          from backend.legal_download_api import DownloadRow, close_queue, get_queue, set_download_root
+          assert VERSION == Path('app-version.txt').read_text().strip()
+          assert make_app(Path('download-attachment-ui'), 'http://127.0.0.1:5555', 'probe-token', Event())
           with TemporaryDirectory() as path:
               root = Path(path)
               protection = queue_protection(root)
               set_download_root(root / 'downloads', protection=protection)
               queue = get_queue()
               queue.action('pauseAll', [])
+              url = 'https://example.invalid/synthetic-download.zip'
+              row = DownloadRow(row=1, caseId='1', name='Example', url=url)
+              queue.submit(path, 3, [row])
               close_queue()
               set_download_root(root / 'downloads', protection=queue_protection(root))
-              assert get_queue().paused
+              reopened = get_queue()
+              assert reopened.paused and next(iter(reopened.jobs.values())).url == url
               close_queue()
+              assert url.encode() not in (root / 'downloads/queue.sqlite3').read_bytes()
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
