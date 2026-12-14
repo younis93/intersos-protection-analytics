@@ -1,4 +1,4 @@
-"""Windows entry point for the standalone Download Attachment app."""
+"""Desktop entry point for the standalone Download Attachment app."""
 from __future__ import annotations
 
 import ctypes
@@ -25,6 +25,7 @@ from windows_window_frame import enable_per_monitor_dpi
 
 
 TITLE = "Download Attachment"
+LINUX = sys.platform == "linux"
 MUTEX_NAME = r"Local\Download Attachment Desktop"
 ERROR_ALREADY_EXISTS = 183
 SW_RESTORE = 9
@@ -33,7 +34,11 @@ PROJECT = Path(__file__).resolve().parent
 ROOT = Path(getattr(sys, "_MEIPASS", PROJECT))
 DATA = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / TITLE
 VERSION_MARKER = Path(sys.executable).with_name("app-version.txt")
-VERSION = VERSION_MARKER.read_text(encoding="utf-8").strip() if getattr(sys, "frozen", False) else "1.0.0"
+if LINUX:
+    DATA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "download-attachment"
+    VERSION_MARKER = PROJECT / "app-version.txt"
+PACKAGED = getattr(sys, "frozen", False) or (LINUX and VERSION_MARKER.is_file())
+VERSION = VERSION_MARKER.read_text(encoding="utf-8").strip() if PACKAGED else "1.0.0"
 
 
 @asynccontextmanager
@@ -114,7 +119,9 @@ class Desktop:
 
     def open_legal_download(self, download_id, reveal=False, original=False):
         path = downloads.get_queue().completed_path(download_id, original=original, prefer_unlocked=not reveal)
-        if reveal:
+        if LINUX:
+            subprocess.Popen(["xdg-open", str(path.parent if reveal else path)])
+        elif reveal:
             subprocess.Popen(["explorer.exe", f"/select,{path}"])
         else:
             os.startfile(str(path))
@@ -164,15 +171,23 @@ class Desktop:
             self._close_lock.release()
 
     def _notice(self, message):
-        ctypes.windll.user32.MessageBoxW(None, message, TITLE, 0x30)
+        if LINUX:
+            self._window.create_confirmation_dialog(TITLE, message)
+        else:
+            ctypes.windll.user32.MessageBoxW(None, message, TITLE, 0x30)
 
     def check_updates(self):
+        if LINUX:
+            from download_attachment_linux import check_for_update
+            return check_for_update(VERSION)
         return updater.check()
 
     def update_status(self):
         return updater.status()
 
     def install_update(self):
+        if LINUX:
+            raise RuntimeError("Install updates using APT from the Linux Terminal.")
         return updater.install()
 
     def _prepare_restart(self):
@@ -209,6 +224,16 @@ def _activate_existing_window():
 
 
 def main():
+    if LINUX:
+        import fcntl
+        DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (DATA / "desktop.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            _run_desktop()
+        return
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
@@ -228,12 +253,19 @@ def main():
 
 
 def _run_desktop():
-    enable_per_monitor_dpi()
-    DATA.mkdir(parents=True, exist_ok=True)
-    downloads.set_download_root(DATA / "downloads")
+    if LINUX:
+        from download_attachment_linux import queue_protection
+        downloads.set_download_root(DATA / "downloads", protection=queue_protection(DATA))
+    else:
+        enable_per_monitor_dpi()
+        DATA.mkdir(parents=True, exist_ok=True)
+        downloads.set_download_root(DATA / "downloads")
     desktop = Desktop()
-    updater.configure_download_attachment(VERSION, DEFAULT_RELEASE_REPOSITORY, desktop._prepare_restart, desktop._restart_failed)
-    frontend = ROOT / "download-attachment-ui" if getattr(sys, "frozen", False) else PROJECT / "packaging-temp/download-attachment/frontend"
+    if not LINUX:
+        updater.configure_download_attachment(VERSION, DEFAULT_RELEASE_REPOSITORY, desktop._prepare_restart, desktop._restart_failed)
+    frontend = ROOT / "download-attachment-ui"
+    if not frontend.is_dir() and not getattr(sys, "frozen", False):
+        frontend = PROJECT / "packaging-temp/download-attachment/frontend"
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -245,11 +277,13 @@ def _run_desktop():
         worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
         worker.start()
         try:
-            desktop._window = webview.create_window(TITLE, f"{origin}/?session={token}", js_api=desktop, width=1360, height=920, min_size=(600, 500),
-                                                    frameless=True, easy_drag=False, background_color="#eef5fb")
-            desktop._controller.attach_window(desktop._window)
+            platform_query = "&platform=linux" if LINUX else ""
+            desktop._window = webview.create_window(TITLE, f"{origin}/?session={token}{platform_query}", js_api=desktop, width=1360, height=920, min_size=(600, 500),
+                                                    frameless=not LINUX, easy_drag=False, background_color="#eef5fb")
+            if not LINUX:
+                desktop._controller.attach_window(desktop._window)
             desktop._window.events.closing += desktop._guard_close
-            webview.start(gui="edgechromium", private_mode=False, storage_path=str(DATA / "WebView"))
+            webview.start(gui="gtk" if LINUX else "edgechromium", private_mode=False, storage_path=str(DATA / "WebView"))
         finally:
             server.should_exit = True
             worker.join(35)

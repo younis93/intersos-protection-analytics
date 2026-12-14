@@ -3,16 +3,16 @@ import {UpdateFallbackNotice} from "./UpdateFallbackNotice";
 import {formatUpdateSize, UpdateReleaseNotes} from "./UpdateReleaseNotes";
 import {activeUpdatePhases, type useAppUpdate} from "./useAppUpdate";
 
-export function AppUpdateDialog({info, status, open, checking, checkError, check, install, close, appName = "Iraq Data Analysis", releaseUrl, restartNote}: ReturnType<typeof useAppUpdate> & {appName?: string; releaseUrl?: string; restartNote?: string}) {
+export function AppUpdateDialog({info, status, open, checking, checkError, check, install, close, appName = "Iraq Data Analysis", releaseUrl, restartNote, aptUpdate}: ReturnType<typeof useAppUpdate> & {appName?: string; releaseUrl?: string; restartNote?: string; aptUpdate?: boolean}) {
   if (!open) return null;
 
   let heading = "Checking for updates…";
   if (checkError) heading = "Unable to check for updates";
   else if (info?.available) heading = `Version ${info.latestVersion} is available`;
-  else if (!checking && info) heading = info.enabled ? "You’re up to date" : "Updates need configuration";
+  else if (!checking && info) heading = info.enabled ? (aptUpdate ? "No update in the local package index" : "You're up to date") : "Updates need configuration";
 
   const updating = status && activeUpdatePhases.includes(status.phase);
-  const canInstall = info?.available && !checking && !checkError && !updating;
+  const canInstall = !aptUpdate && info?.available && !checking && !checkError && !updating;
   const closingDisabled = status?.phase === "installing" || status?.phase === "restarting";
 
   const standalone = Boolean(releaseUrl);
@@ -49,6 +49,7 @@ export function AppUpdateDialog({info, status, open, checking, checkError, check
         {status.error && <em>{status.error}</em>}
       </div>}
       {info?.available && restartNote && !updating && <p>{restartNote}</p>}
+      {aptUpdate && !checking && info?.enabled && <p>Close the app and run this command in the Linux Terminal to refresh the package index and install the latest update. <code>sudo apt update &amp;&amp; sudo apt install --only-upgrade intersos-download-attachment</code></p>}
       {info?.available && <UpdateFallbackNotice failed={status?.phase === "error"} releaseUrl={releaseUrl}/>}
       <div className="update-actions">
         {checkError && <button className="primary" onClick={check}>Check again</button>}

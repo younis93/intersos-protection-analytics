@@ -42,6 +42,8 @@ def converted_extension(kind, target):
 
 
 def jpegtran_path():
+    if sys.platform != 'win32':
+        return shutil.which('jpegtran')
     if getattr(sys, 'frozen', False):
         path = Path(sys._MEIPASS) / 'attachment-codecs' / 'jpegtran.exe'
         return str(path) if path.is_file() else None

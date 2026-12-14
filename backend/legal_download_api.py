@@ -31,17 +31,19 @@ router = APIRouter(prefix='/api/legal/downloads')
 queue_lock = Lock()
 queue = None
 _queue_root = None
+_queue_protection = {}
 WORKSPACE_SOURCE_PREFIX = 'workspace:'
 CompressionMode = Literal['lossless', 'balanced', 'smaller', 'extra_small']
 ConversionFormat = Literal['webp', 'jpeg', 'png']
 
 
-def set_download_root(root):
-    global _queue_root
+def set_download_root(root, *, protection=None):
+    global _queue_root, _queue_protection
     with queue_lock:
         if queue is not None:
             raise RuntimeError('Configure the download root before opening the queue.')
         _queue_root = root
+        _queue_protection = protection or {}
 
 
 def download_root():
@@ -55,12 +57,12 @@ def get_queue():
     global queue
     with queue_lock:
         if queue is None:
-            if os.name != 'nt':
-                raise HTTPException(503, 'The Downloads queue is available in the Windows Legal Platform app.')
+            if os.name != 'nt' and not _queue_protection:
+                raise HTTPException(503, 'The Downloads queue requires the desktop app.')
             try:
-                queue = DownloadQueue(download_root())
+                queue = DownloadQueue(download_root(), **_queue_protection)
             except Exception:
-                raise HTTPException(503, 'The local Downloads queue could not be opened for this Windows user.') from None
+                raise HTTPException(503, 'The local Downloads queue could not be opened for this user.') from None
         return queue
 
 

@@ -1,0 +1,105 @@
+name: Build Download Attachment for ChromeOS Linux
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+  push:
+    branches: ["release/download-attachment-chromeos-v*.*.*"]
+permissions:
+  contents: read
+concurrency:
+  group: download-attachment-chromeos
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        suite: [bookworm, trixie]
+    runs-on: ${{ matrix.runner }}
+    container: debian:${{ matrix.suite }}
+    steps:
+      - name: Install packaging dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git python3-venv python3-gi gir1.2-webkit2-4.1 gir1.2-gtk-3.0 xdg-utils
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Build Debian package
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#release/download-attachment-chromeos-v}}"
+          sh scripts/package_download_attachment_linux.sh "$version"
+      - name: Verify packaged dependencies and queue persistence
+        run: |
+          dpkg -i release/chromeos/*.deb
+          app=/opt/intersos-download-attachment
+          PYTHONPATH="$app/vendor:$app" python3 - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import gi
+          gi.require_version('Gtk', '3.0')
+          gi.require_version('WebKit2', '4.1')
+          from gi.repository import Gtk, WebKit2
+          from download_attachment_launcher import VERSION, make_app
+          from download_attachment_linux import queue_protection
+          from backend.legal_download_api import close_queue, get_queue, set_download_root
+          assert VERSION != '1.0.0'
+          with TemporaryDirectory() as path:
+              root = Path(path)
+              protection = queue_protection(root)
+              set_download_root(root / 'downloads', protection=protection)
+              queue = get_queue()
+              queue.action('pauseAll', [])
+              close_queue()
+              set_download_root(root / 'downloads', protection=queue_protection(root))
+              assert get_queue().paused
+              close_queue()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: download-attachment-${{ matrix.suite }}-${{ matrix.runner }}
+          path: release/chromeos/*.deb
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      CHROMEOS_APT_SIGNING_KEY: ${{ secrets.CHROMEOS_APT_SIGNING_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: download-attachment-*
+          merge-multiple: true
+          path: packages
+      - name: Publish the Chromebook installer preview
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version="${INPUT_VERSION:-${GITHUB_REF_NAME#release/download-attachment-chromeos-v}}"
+          tag="download-attachment-chromeos-v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then exit 0; fi
+          (cd packages && sha256sum ./*.deb > SHA256SUMS)
+          gh release create "$tag" packages/*.deb packages/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft \
+            --prerelease --latest=false --title "Download Attachment $version for Chromebook Linux" \
+            --notes 'Chromebook Linux development environment preview. Choose the Debian suite and architecture that match your device.'
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      - name: Publish signed APT repositories
+        if: env.CHROMEOS_APT_SIGNING_KEY != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          bash scripts/publish_download_attachment_apt.sh packages
+      - name: Report package-only build
+        if: env.CHROMEOS_APT_SIGNING_KEY == ''
+        run: echo 'Packages were built. Configure CHROMEOS_APT_SIGNING_KEY to publish client updates.' >> "$GITHUB_STEP_SUMMARY"

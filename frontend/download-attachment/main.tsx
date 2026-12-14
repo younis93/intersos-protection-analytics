@@ -19,6 +19,8 @@ type UpdateBridge = {
 };
 
 const host = window as Window & {pywebview?: {api?: UpdateBridge}};
+const params = new URLSearchParams(window.location.search);
+const linux = params.get('platform') === 'linux';
 function desktopReady() {
   if (host.pywebview?.api?.check_updates) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
@@ -52,19 +54,23 @@ function App() {
     return () => window.removeEventListener('desktopcheckupdates', check);
   }, [check]);
   return <main className="download-attachment-app">
+    {linux && <div className="ld-actions"><button type="button" className="soft" onClick={check}>Check for updates</button></div>}
     <LegalDownloadsPage standalone/>
     <DownloadCloseDialog/>
     <AppUpdateDialog {...update} appName="Download Attachment"
       releaseUrl="https://github.com/younis93/download-attachment-releases/releases"
-      restartNote="Active downloads will be saved so you can resume after updating."/>
+      aptUpdate={linux}
+      restartNote={linux ? undefined : 'Active downloads will be saved so you can resume after updating.'}/>
   </main>;
 }
 
-if (new URLSearchParams(window.location.search).has('session')) history.replaceState(null, '', window.location.pathname);
+if (params.has('session')) history.replaceState(null, '', window.location.pathname + (linux ? '?platform=linux' : ''));
 document.documentElement.dataset.desktopStandalone = 'true';
-Object.assign(window, {__desktopShell: true, __desktopIcon: logo, __desktopTitle: 'Download Attachment', __desktopUpdateControl: true,
-  __desktopState: {maximized: false, fullscreen: false}});
-const script = document.createElement('script');
-script.src = titlebar;
-document.body.append(script);
+if (!linux) {
+  Object.assign(window, {__desktopShell: true, __desktopIcon: logo, __desktopTitle: 'Download Attachment', __desktopUpdateControl: true,
+    __desktopState: {maximized: false, fullscreen: false}});
+  const script = document.createElement('script');
+  script.src = titlebar;
+  document.body.append(script);
+}
 createRoot(document.getElementById('root')!).render(<App/>);
